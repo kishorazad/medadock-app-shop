@@ -206,3 +206,44 @@ The APK uses Firebase Phone Authentication, not a server-only numeric OTP check:
 ### Security and implementation consequence
 
 The new backend must not trust a client-provided `send_otp: "0"` flag by itself. A safe replacement needs server-side verification of a Firebase ID token (or another equivalent trusted proof) before marking a phone number verified or issuing the app's access token. No such Firebase Admin verification is currently configured in the new backend, and the present app API contract excerpt does not show an ID token being included in the JSON body. This is a blocking integration detail to resolve before enabling registration/login compatibility. Never return a fake OTP or mark an account verified just to make the screen advance.
+
+
+## Additional verified catalogue and home-screen model fields
+
+These fields were read from the original APK's Gson model classes in the JADX export. They describe the Android parser's expected JSON names; they do not imply that the new database already contains equivalent real pharmacy data.
+
+### Product item: `SearchItems`
+
+The original product item model declares these JSON keys:
+
+`added_date`, `address_of_the_manufacturer`, `ban`, `benefits_of_the_drug`, `brand_id`, `brands`, `cart_item`, `category`, `category_id`, `composition_of_the_drug`, `created_at`, `discount`, `id`, `images`, `introduction_of_the_drug`, `is_active`, `is_delete`, `is_express`, `is_image`, `is_paid`, `max_qty`, `molecular`, `molecular_id`, `mrp_of_the_drug`, `name_of_the_drug`, `manufacture_data`, `name_of_the_manufacturer_id`, `offer_price`, `otc_group_name`, `other_packaging`, `out_of_stock`, `packaging_of_the_drug`, `path`, `precaustion_warning`, `prescription_required`, `price`, `price_of_the_drug`, `product_code`, `product_id`, `qty`, `quick_link`, `sales_order_id`, `slug`, `storage`, `sub_category`, `sub_category_id`, `therapeutic_class_of_the_drug`, `therapeutic_sub_class`, `total_price`, `type`, `updated_at`, `variant_of_medicine`, and `varients`.
+
+Several are nested objects or arrays (including `brands`, `category`, `images`, `molecular`, `manufacture_data`, `other_packaging`, `precaustion_warning`, `quick_link`, and `sub_category`). A flat SQL product row cannot simply be returned unchanged as a compatible item. Nested model classes and screen usage must be inspected before mapping those properties.
+
+### Category response
+
+`MainCategoriesResponse` declares:
+
+- `category-banner`: list of home banner objects
+- `items`: list of `MainCategoriesList`
+- `message`, `status`, `title`
+- `products-banners`: list of home banner objects
+
+Each `MainCategoriesList` declares `added_date`, `app_image`, `banner_image`, `created_at`, `id`, `is_active`, `is_delete`, `name`, `parent_id`, `slug`, `subcategories`, and `updated_at`.
+
+### Home response
+
+`HomeMainData` declares:
+
+- `banner`: `BannerData` object
+- `blog_list`: list of `Blog`
+- `brand-highlight`: list of `HealthcareStore`
+- `home`: `Home` object
+- `store-wise-product`: `StoreWiseProduct` object
+- `testimonial`: list of `Testimonial`
+
+The nested classes need their own verified field mapping before the app's HomeFragment can be fed safely. Returning empty arrays or placeholder banners may technically parse but would not restore the original home experience.
+
+### Current implementation decision
+
+The new API remains a starter backend, not an APK-compatible replacement. Product, category and home adapters should be added only after their nested model fields and actual screen usage are mapped, and only against real catalogue/content data. Authentication remains blocked until Firebase phone verification can be securely proven to the backend. Do not point the production APK at the new service yet.
