@@ -121,3 +121,59 @@ Source: supplied JADX decompilation of `com.medadock.app.controller.api.ApiServi
 - `Constants.rating` is a constant reference, not a literal endpoint in this source excerpt. Do not guess its value.
 - Do not fake payment success, OTP delivery, prescription uploads, pincode serviceability, invoice generation, refunds, notifications or order placement. These need real provider/data integrations and end-to-end validation.
 - Preserve the original Android UI/resources. Do not replace screens with a new web UI.
+
+
+## Verified Android response-model fields and login request
+
+The following was confirmed by reading the JADX Java files inside the supplied `Medadock-JADX-Export.zip`, not inferred from the endpoint names.
+
+### Login request built by `LoginActivity`
+
+`POST user-login` sends a JSON object with these exact keys:
+
+- `contact_no`: phone number entered in the login screen.
+- `password`: password entered by the user.
+- `fcm_token`: saved Firebase Cloud Messaging token; the app may send null if none is stored.
+
+The screen treats response `status == "1"` as successful. It then reads `user.is_otp_verified`; if that value is `"0"`, it opens the OTP verification screen and passes `contact_no`, `name`, `email`, and the entered password. Otherwise it stores login state, user name/email/contact number, `access_token`, user `id`, help contact number and order contact number, then continues to cart and location selection.
+
+### Login response envelope
+
+`LoginUserResponse` declares these Gson JSON fields:
+
+| JSON key | Java field / type |
+|---|---|
+| `status` | String |
+| `title` | String |
+| `message` | String |
+| `is_active` | String |
+| `is_guest` | String |
+| `order_contact_no` | String |
+| `help_contact_no` | String |
+| `guest_allow` | String |
+| `user` | `User` object |
+| `access_token` | String (via `Constants.accessToken`) |
+
+Nested `user` fields confirmed from `User.java`:
+
+- `id`, `name`, `email`, `contact_no`
+- `is_active`, `is_guest`, `guest_allow`, `is_otp_verified`
+- `added_date`, `register_date`
+
+### Other response envelopes
+
+| Model | Confirmed top-level JSON keys |
+|---|---|
+| `SearchItemResponse` | `data` (list of `SearchItems`), `items` (list of `SearchItems`), `total_count`, `message`, `status`, `title` |
+| `SingleProductResponse` | `data` (one `SearchItems`), `items` (a `ProductMoreDetails` object), `message`, `status`, `title` |
+| `HomeDataListResponse` | `items` (a `HomeMainData` object), `message`, `status`, `title` |
+
+`HomeMainData` contains `banner`, `blog_list`, `brand-highlight`, `home`, `store-wise-product`, and `testimonial`. The HomeFragment checks `status == "1"`, then reads `items` as the home payload and builds the home screen from it.
+
+### Critical integration constraints
+
+- The original login flow explicitly depends on OTP verification state. Do not mark a new account as OTP-verified or issue a successful login token until a real OTP verification flow exists.
+- The current new backend's login body is `{phone,password}` and response is `{token,user:{...}}`; this is not compatible with the original APK's `{contact_no,password,fcm_token}` request and `LoginUserResponse` envelope. A compatibility route must translate both directions and preserve the OTP branch.
+- The current backend's product response `{items:[database rows]}` is not yet compatible with `SearchItemResponse`'s `data` and `items` arrays of `SearchItems` objects. Do not point the APK at it yet.
+- Home screen data requires the nested `HomeMainData` structure listed above. The current backend has no home-content tables or route capable of returning that structure.
+- These findings establish the Android client's parsing contract. They do not establish the old server's business rules or a complete response payload for every nested object.
