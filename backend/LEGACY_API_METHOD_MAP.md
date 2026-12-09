@@ -177,3 +177,32 @@ Nested `user` fields confirmed from `User.java`:
 - The current backend's product response `{items:[database rows]}` is not yet compatible with `SearchItemResponse`'s `data` and `items` arrays of `SearchItems` objects. Do not point the APK at it yet.
 - Home screen data requires the nested `HomeMainData` structure listed above. The current backend has no home-content tables or route capable of returning that structure.
 - These findings establish the Android client's parsing contract. They do not establish the old server's business rules or a complete response payload for every nested object.
+
+
+## Verified registration and OTP flow from the original screens
+
+### Registration request
+
+`RegisterUserActivity` sends `POST user-register` with:
+
+- `name`
+- `contact_no`
+- `email`
+- `password`
+- `send_otp: "1"`
+
+When the response has `status: "1"`, the app opens `OtpVerificationActivity` and passes the contact number, name, email, password, and response `otp` field.
+
+### OTP verification mechanism
+
+The APK uses Firebase Phone Authentication, not a server-only numeric OTP check:
+
+1. It starts Firebase Phone Auth for `+91` plus the entered contact number, with a 60-second timeout.
+2. Firebase returns a verification session; the app verifies the code using `PhoneAuthProvider.getCredential(...)`.
+3. It signs in with the resulting Firebase credential.
+4. Only after Firebase sign-in succeeds does it call `POST user-register` again, now with `send_otp: "0"` and the user's registration fields. For login verification, it sends the same registration endpoint with `send_otp: "0"`, password and FCM token.
+5. The app then consumes `RegisterUserResponse` fields including `status`, `message`, `access_token`, `id`, `help_contact_no`, and `order_contact_no`.
+
+### Security and implementation consequence
+
+The new backend must not trust a client-provided `send_otp: "0"` flag by itself. A safe replacement needs server-side verification of a Firebase ID token (or another equivalent trusted proof) before marking a phone number verified or issuing the app's access token. No such Firebase Admin verification is currently configured in the new backend, and the present app API contract excerpt does not show an ID token being included in the JSON body. This is a blocking integration detail to resolve before enabling registration/login compatibility. Never return a fake OTP or mark an account verified just to make the screen advance.
