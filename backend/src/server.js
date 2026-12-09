@@ -42,6 +42,25 @@ async function boot() {
       client.release();
     }
   }
+  if (process.env.RUN_SAMPLE_SEED === 'true') {
+    const fs = require('fs');
+    const path = require('path');
+    const client = await db.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const seed = fs.readFileSync(path.join(__dirname, '..', 'seed-sample-data.sql'), 'utf8');
+      await client.query(seed);
+      await client.query('COMMIT');
+      console.log('Medadock sample catalogue seeded successfully');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      console.error('Sample catalogue seed failed:', error.message);
+      process.exitCode = 1;
+      return;
+    } finally {
+      client.release();
+    }
+  }
   const port=Number(process.env.PORT||4000);
   app.listen(port,()=>console.log('Medadock API listening on port '+port));
 }
