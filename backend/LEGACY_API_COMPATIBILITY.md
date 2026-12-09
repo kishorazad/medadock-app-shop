@@ -29,13 +29,11 @@ This file records the original Retrofit paths and HTTP methods. It is a compatib
 | GET | `offers` |
 | GET | `offers-category` |
 | GET | `categorywise-data` |
-| GET | `get-search-name` (POST JSON) |
 | POST | `get-search-name` |
 | POST | `get-filter-products` |
 | POST | `post-filter` |
 | POST | `brand-filter` |
 | POST | `brand-search` |
-| GET | `get-filter-products` (query map) |
 | GET | `get-health-concern` |
 | GET | `get-one-healthcare` |
 | GET | `get-one-home` |
@@ -86,7 +84,6 @@ This file records the original Retrofit paths and HTTP methods. It is a compatib
 | GET | `get-manage-refund` |
 | PUT | `manage-refund` |
 | GET | `get-wallet-trans` |
-| POST | `rating` (path comes from APK constant) |
 
 ## Prescriptions, help, notifications and other
 | Method | Original path |
@@ -102,7 +99,6 @@ This file records the original Retrofit paths and HTTP methods. It is a compatib
 | POST | `insert-request-medicine` |
 | GET | `request-medicine` |
 | GET | `all-notification-list` |
-| GET | `get-payment-gateway` (verify exact spelling/path against APK before implementing) |
 
 ## Current new-backend coverage (starter, not yet APK-compatible)
 - Implemented new-style routes: `/api/auth/register`, `/api/auth/login`, `/api/categories`, `/api/products`, `/api/products/:id`, `/api/addresses`, `/api/cart`, `/api/orders`, `/api/prescriptions`, `/api/health`.
