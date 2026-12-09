@@ -21,4 +21,27 @@ app.delete('/api/cart/items/:id',requireAuth,async(req,res)=>{await db.query('DE
 app.get('/api/orders',requireAuth,async(req,res)=>{const r=await db.query('SELECT * FROM orders WHERE user_id=$1 ORDER BY created_at DESC',[req.user.sub]);res.json({items:r.rows});});
 app.post('/api/prescriptions',requireAuth,async(req,res)=>{const {fileUrl}=req.body;let validHttps=false;try{validHttps=new URL(fileUrl).protocol==='https:';}catch{}if(!validHttps)return res.status(400).json({error:'fileUrl must be an HTTPS URL'});const r=await db.query('INSERT INTO prescriptions(user_id,file_url) VALUES($1,$2) RETURNING *',[req.user.sub,fileUrl]);res.status(201).json(r.rows[0]);});
 app.use((err,_req,res,_next)=>{console.error(err);res.status(500).json({error:'Internal server error'});});
-const port=Number(process.env.PORT||4000);app.listen(port,()=>console.log('Medadock API listening on port '+port));
+async function boot() {
+  if (process.env.RUN_DB_MIGRATIONS === 'true') {
+    const fs = require('fs');
+    const path = require('path');
+    const client = await db.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const schema = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
+      await client.query(schema);
+      await client.query('COMMIT');
+      console.log('Medadock database schema applied successfully');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      console.error('Database migration failed:', error.message);
+      process.exitCode = 1;
+      return;
+    } finally {
+      client.release();
+    }
+  }
+  const port=Number(process.env.PORT||4000);
+  app.listen(port,()=>console.log('Medadock API listening on port '+port));
+}
+boot().catch(error => { console.error('API startup failed:', error.message); process.exit(1); });
