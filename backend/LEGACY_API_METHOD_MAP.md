@@ -247,3 +247,36 @@ The nested classes need their own verified field mapping before the app's HomeFr
 ### Current implementation decision
 
 The new API remains a starter backend, not an APK-compatible replacement. Product, category and home adapters should be added only after their nested model fields and actual screen usage are mapped, and only against real catalogue/content data. Authentication remains blocked until Firebase phone verification can be securely proven to the backend. Do not point the production APK at the new service yet.
+
+
+## Verified nested Android model types (JADX source)
+
+Further inspection confirmed the field types behind the product and home response keys:
+
+### Product nested objects
+
+- `brands`: array of objects with `brand_name`, `id`, `slug`.
+- `category`: array of objects with `id`, `name`, `slug`.
+- `molecular`: array of objects with `id`, `name`, `slug`.
+- `manufacture_data`: array of objects with `id`, `manufacture_name`, `slug`.
+- `other_packaging`: array of objects with `id`, `mrp_price`, `name_of_the_drug`, `packaging_of_the_drug`, `price`, `slug`.
+- `precaustion_warning`: object with `alcohol_effects`, `breastfeeding_effects`, `driving_effects`, `kidney_effects`, `liver_effects`, `pregnancy_effects`.
+- `quick_link`: object with `consumption_of_the_drug`, `drug_interaction`, `habit_formation_of_the_drug`, `how_the_drug_works`, `if_you_forget`, `ireaction_for_use`, `key_benefits`, `key_ingredients`, `safety_information`, `side_effects_of_the_drug`, `storage`, `uses_of_the_drug`.
+- `sub_category`: array of objects with `id`, `name`, `slug`.
+- `images`: array of strings.
+- `cart_item` and `qty`: integer fields in the Java model.
+
+### Home banner object
+
+Each `BannerData` placement is an array of `HomeBanner` objects. A `HomeBanner` declares `added_date`, `app_banner`, `banner_for`, `banner_name`, `banner_type`, `banner_validity`, `discount_title`, `id`, `is_active`, `is_delete`, `redirect` (nested `Redirect` object), `redirect_url`, `speciality`, `sub_title`, `updated_at`, `updated_date`, and `web_banner`.
+
+### Home and category nested structures
+
+- `Home` contains arrays of `SearchItems` under `baby_trending`, `deal_of_day`, `deal_of_week`, `men_trending`, `special_products`, `trending_products`, and `women_trending`.
+- `ProductMoreDetails` contains `frequently` and `similar`, each an array of `SearchItems`.
+- `MainCategoriesList` contains `added_date`, `app_image`, `banner_image`, `created_at`, `id`, `is_active`, `is_delete`, `name`, `parent_id`, `slug`, `subcategories`, and `updated_at`. Each nested `Subcategory` has `added_date`, `banner_image`, `created_at`, `id`, `is_active`, `is_delete`, `name`, `parent_id`, `slug`, `subcategories` (a further nested list), and `updated_at`.
+- `StoreWiseProduct` contains `healthcare-store`, `healthcare-brand-store`, `home-brand-store`, `home-store`, and `special-man-story`. Each is a `HealthcareStore` object with `data` (one `HomeBanner`), `id`, and `key`.
+- `Blog` declares `added_date`, `blog_app`, `blog_categories`, `blog_category_id`, `blog_web`, `category`, `created_at`, `description`, `excert`, `id`, `is_active`, `is_delete`, `keywords`, `page_description`, `page_title`, `slug`, `title`, `updated_at`, and `updated_date`.
+- `Testimonial` declares `company_name`, `created_at`, `description`, `id`, `is_active`, `is_delete`, `name`, and `updated_at`.
+
+This mapping was extracted from the original Java model declarations. It is not a claim that the new backend has populated content for these structures.
