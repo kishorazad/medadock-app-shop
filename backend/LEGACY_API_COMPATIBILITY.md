@@ -1,0 +1,112 @@
+# Original Medadock API compatibility inventory
+
+Source: decompiled `com.medadock.app.controller.api.ApiService` interface from the supplied January 2023 APK. Base URL in that APK: `https://api.medadock.com/api/`.
+
+This file records the original Retrofit paths and HTTP methods. It is a compatibility checklist, not a claim that every route is implemented or that request/response JSON has been fully recovered.
+
+## Identity and account
+| Method | Original path |
+|---|---|
+| POST | `user-login` |
+| POST | `user-register` |
+| POST | `forgot-password` |
+| PUT | `reset-password` |
+| PUT | `change-password` |
+| PUT | `update-profile` |
+| POST | `user-setting` |
+| GET | `user-logout` |
+
+## Catalogue, search and discovery
+| Method | Original path |
+|---|---|
+| GET | `products` |
+| GET | `get-product` (query map) |
+| GET | `getproductslug/{slug}` |
+| GET | `get-offer-product` |
+| GET | `get-category` |
+| GET | `get-category?is_featured=1` |
+| GET | `otc-categories` |
+| GET | `offers` |
+| GET | `offers-category` |
+| GET | `categorywise-data` |
+| GET | `get-search-name` (POST JSON) |
+| POST | `get-search-name` |
+| POST | `get-filter-products` |
+| POST | `post-filter` |
+| POST | `brand-filter` |
+| POST | `brand-search` |
+| GET | `get-filter-products` (query map) |
+| GET | `get-health-concern` |
+| GET | `get-one-healthcare` |
+| GET | `get-one-home` |
+
+## Home banners, blogs and static pages
+| Method | Original path |
+|---|---|
+| GET | `banner/home-top-left/10` |
+| GET | `banner/home-discount/7` |
+| GET | `banner/home-middle-bottom/7` |
+| GET | `blog-listing` |
+| GET | `blog-slug-list/{slug}` |
+| GET | `get-blog-by-category/{slug}` |
+| GET | `page-slug/about-us` |
+| GET | `page-slug/cancellation-returns-and-refund-policy` |
+| GET | `page-slug/content-structural-policy` |
+| GET | `page-slug/customer-support-policy` |
+| GET | `page-slug/ip-policy` |
+| GET | `page-slug/privacy-policy` |
+| GET | `page-slug/return-policy` |
+| GET | `page-slug/terms-and-conditions` |
+
+## Cart, wishlist, addresses and patients
+| Method | Original path |
+|---|---|
+| GET, POST | `cart-manage` |
+| GET, POST, PUT | `address_user` |
+| POST | `delete-address` |
+| PUT | `default-address` |
+| GET, POST, PUT | `patient` |
+| GET, POST, PUT | `wishlist` |
+
+## Orders, payment and refund
+| Method | Original path |
+|---|---|
+| GET, POST, PUT | `sales_order` |
+| GET | `sales_order/{id}` |
+| GET | `get-user-sales-order` |
+| GET | `get-user-sales-order?limit=200&page=0` |
+| GET | `cancel-order` |
+| POST | `return-order/{id}` |
+| GET | `return-reason` |
+| POST | `reorder` |
+| GET | `pdf/{orderId}` |
+| GET | `service-pdf/{orderId}` |
+| PUT | `update-payment` |
+| GET | `is-used-payment-gateway/1` |
+| GET | `get-manage-refund` |
+| PUT | `manage-refund` |
+| GET | `get-wallet-trans` |
+| POST | `rating` (path comes from APK constant) |
+
+## Prescriptions, help, notifications and other
+| Method | Original path |
+|---|---|
+| GET | `prescription` |
+| POST multipart | `upload-prescription` |
+| POST multipart | `guest-prescription` |
+| GET | `check-pincode/{pincode}` |
+| GET | `help-categories` |
+| GET | `help-list-by-category/{search}` |
+| POST | `insert-question-raise` |
+| GET | `question-raise` |
+| POST | `insert-request-medicine` |
+| GET | `request-medicine` |
+| GET | `all-notification-list` |
+| GET | `get-payment-gateway` (verify exact spelling/path against APK before implementing) |
+
+## Current new-backend coverage (starter, not yet APK-compatible)
+- Implemented new-style routes: `/api/auth/register`, `/api/auth/login`, `/api/categories`, `/api/products`, `/api/products/:id`, `/api/addresses`, `/api/cart`, `/api/orders`, `/api/prescriptions`, `/api/health`.
+- The new API currently uses a different route style and JSON shape. Do not change the Android app's base URL until a compatibility adapter has been implemented and tested.
+- Before implementing each legacy endpoint, inspect the corresponding decompiled response model and the screen's request-building code. Preserve field names and response nesting expected by Gson.
+- Keep the original APK's UI/resources unchanged. The intended Android change is limited to the API base URL/build configuration and any strictly necessary network integration.
+- Payment, OTP, prescription binary storage, serviceability and order placement must not be represented as working until real provider integrations and end-to-end tests exist.
