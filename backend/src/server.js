@@ -510,10 +510,11 @@ app.post('/api/payments/razorpay/create-order', requireAuth, async (req,res) => 
   const orderId=String((req.body||{}).order_id||"");
   if(!orderId) return res.status(400).json({status:"0",message:"order_id is required"});
   try {
-    const r=await db.query("SELECT id,order_no,payable_price,total,payment_status,payment_mode FROM orders WHERE id=$1 AND user_id=$2",[orderId,req.user.sub]);
+    const r=await db.query("SELECT id,order_no,payable_price,total,payment_status,payment_mode,status FROM orders WHERE id=$1 AND user_id=$2",[orderId,req.user.sub]);
     if(!r.rowCount) return res.status(404).json({status:"0",message:"Order not found"});
     const order=r.rows[0];
     if(order.payment_status==='paid') return res.status(409).json({status:"0",message:"Order is already paid"});
+    if(order.status!=='payment_pending') return res.status(409).json({status:"0",message:"This order is not eligible for a new payment attempt"});
     if(!/razorpay/i.test(String(order.payment_mode||""))) return res.status(409).json({status:"0",message:"This order was not created for online Razorpay payment"});
     const amountPaise=Math.round(Number(order.payable_price??order.total)*100);
     if(!Number.isSafeInteger(amountPaise)||amountPaise<100) return res.status(400).json({status:"0",message:"Order amount is invalid"});
