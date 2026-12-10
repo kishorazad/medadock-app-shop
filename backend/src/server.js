@@ -25,7 +25,7 @@ function legacyAddress(row) {
     city_area: row.city_area || "", districtname: row.districtname || "",
     pincode: row.pincode, address_type: row.address_type || "Home",
     other_name: row.other_name || "", added_date: row.created_at || null,
-    is_active: "1", is_available: "0", is_default: row.is_default ? "1" : "0", is_delete: "0"
+    is_active: "1", is_available: "0", is_default: row.is_default ? "1" : "0", is_delete: row.is_deleted ? "1" : "0"
   };
 }
 function legacyAddressEnvelope(rows, message="Address list") {
@@ -33,7 +33,7 @@ function legacyAddressEnvelope(rows, message="Address list") {
 }
 app.get('/api/address_user', requireAuth, async (req,res) => {
   try {
-    const r=await db.query('SELECT * FROM addresses WHERE user_id=$1 ORDER BY is_default DESC', [req.user.sub]);
+    const r=await db.query('SELECT * FROM addresses WHERE user_id=$1 AND is_deleted=false ORDER BY is_default DESC', [req.user.sub]);
     res.json(legacyAddressEnvelope(r.rows));
   } catch(error) {
     console.error('Legacy address list failed:',error.message);
@@ -74,6 +74,39 @@ app.put('/api/address_user', requireAuth, async (req,res) => {
     console.error('Legacy address update failed:',error.message);
     res.status(500).json({status:"0",title:"Address",message:"Unable to update address"});
   }
+});
+
+
+app.post('/api/delete-address', requireAuth, async (req,res) => {
+  const id=String((req.body||{}).id||"");
+  if(!id) return res.status(400).json({status:"0",title:"Address",message:"Address id is required",items:[]});
+  try {
+    const r=await db.query('UPDATE addresses SET is_deleted=true,is_default=false WHERE id=$1 AND user_id=$2 AND is_deleted=false RETURNING id',[id,req.user.sub]);
+    if(!r.rowCount) return res.status(404).json({status:"0",title:"Address",message:"Address not found",items:[]});
+    const rows=await db.query('SELECT * FROM addresses WHERE user_id=$1 AND is_deleted=false ORDER BY is_default DESC',[req.user.sub]);
+    res.json(legacyAddressEnvelope(rows.rows,"Address deleted"));
+  } catch(error) {
+    console.error('Legacy address delete failed:',error.message);
+    res.status(500).json({status:"0",title:"Address",message:"Unable to delete address",items:[]});
+  }
+});
+app.put('/api/default-address', requireAuth, async (req,res) => {
+  const id=String((req.body||{}).id||"");
+  if(!id) return res.status(400).json({status:"0",title:"Address",message:"Address id is required",items:[]});
+  const client=await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const chosen=await client.query('SELECT id FROM addresses WHERE id=$1 AND user_id=$2 AND is_deleted=false FOR UPDATE',[id,req.user.sub]);
+    if(!chosen.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({status:"0",title:"Address",message:"Address not found",items:[]}); }
+    await client.query('UPDATE addresses SET is_default=(id=$1) WHERE user_id=$2 AND is_deleted=false',[id,req.user.sub]);
+    const rows=await client.query('SELECT * FROM addresses WHERE user_id=$1 AND is_deleted=false ORDER BY is_default DESC',[req.user.sub]);
+    await client.query('COMMIT');
+    res.json(legacyAddressEnvelope(rows.rows,"Default address updated"));
+  } catch(error) {
+    await client.query('ROLLBACK');
+    console.error('Legacy default address update failed:',error.message);
+    res.status(500).json({status:"0",title:"Address",message:"Unable to update default address",items:[]});
+  } finally { client.release(); }
 });
 
 app.get('/api/addresses',requireAuth,async(req,res)=>{const r=await db.query('SELECT * FROM addresses WHERE user_id=$1 ORDER BY is_default DESC',[req.user.sub]);res.json({items:r.rows});});
