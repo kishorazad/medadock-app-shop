@@ -6,6 +6,49 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors({ origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : false }));
+
+app.post('/api/payments/razorpay/webhook', express.raw({type:'application/json',limit:'1mb'}), async (req,res) => {
+  const secret=process.env.RAZORPAY_WEBHOOK_SECRET;
+  if(!secret) return res.status(503).send('Webhook is not configured');
+  const supplied=String(req.headers['x-razorpay-signature']||'');
+  const expected=require('crypto').createHmac('sha256',secret).update(req.body).digest('hex');
+  const a=Buffer.from(supplied),b=Buffer.from(expected);
+  if(a.length!==b.length || !require('crypto').timingSafeEqual(a,b)) return res.status(401).send('Invalid webhook signature');
+  let event;
+  try { event=JSON.parse(req.body.toString('utf8')); } catch { return res.status(400).send('Invalid JSON'); }
+  try {
+    const payment=event.payload?.payment?.entity;
+    const providerOrderId=payment?.order_id || event.payload?.order?.entity?.id;
+    if(!providerOrderId) return res.status(200).send('Ignored');
+    const client=await db.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const attempt=await client.query('SELECT * FROM payment_attempts WHERE provider_order_id=$1 FOR UPDATE',[providerOrderId]);
+      if(attempt.rowCount) {
+        const row=attempt.rows[0];
+        if(event.event==='payment.captured' || event.event==='order.paid') {
+          await client.query(
+            "UPDATE payment_attempts SET status='captured',provider_payment_id=COALESCE($1,provider_payment_id),raw_webhook=$2::jsonb,updated_at=now() WHERE id=$3",
+            [payment?.id||null,JSON.stringify(event),row.id]
+          );
+          await client.query("UPDATE orders SET payment_status='paid',status='confirmed' WHERE id=$1",[row.order_id]);
+        } else if(event.event==='payment.failed') {
+          await client.query(
+            "UPDATE payment_attempts SET status='failed',provider_payment_id=COALESCE($1,provider_payment_id),raw_webhook=$2::jsonb,updated_at=now() WHERE id=$3 AND status<>'captured'",
+            [payment?.id||null,JSON.stringify(event),row.id]
+          );
+        }
+      }
+      await client.query('COMMIT');
+    } catch(error) { await client.query('ROLLBACK'); throw error; }
+    finally { client.release(); }
+    res.status(200).send('OK');
+  } catch(error) {
+    console.error('Razorpay webhook processing failed:',error.message);
+    res.status(500).send('Webhook processing failed');
+  }
+});
+
 app.use(express.json({ limit: '2mb' }));
 app.use('/api', rateLimit({ windowMs: 15 * 60 * 1000, limit: 300 }));
 app.get('/api/health', async (_req,res) => { try { const r=await db.query("SELECT to_regclass('public.users') AS users, to_regclass('public.categories') AS categories, to_regclass('public.products') AS products, to_regclass('public.addresses') AS addresses, to_regclass('public.carts') AS carts, to_regclass('public.cart_items') AS cart_items, to_regclass('public.orders') AS orders, to_regclass('public.order_items') AS order_items, to_regclass('public.prescriptions') AS prescriptions, to_regclass('public.pincode_directory') AS pincode_directory"); const tables=Object.fromEntries(Object.entries(r.rows[0]).map(([k,v])=>[k,!!v])); const schemaReady=Object.values(tables).every(Boolean); res.status(schemaReady?200:503).json({ok:schemaReady,service:'medadock-api',database:'connected',schema:schemaReady?'ready':'incomplete',tables}); } catch { res.status(503).json({ok:false,database:'unavailable'}); } });
@@ -439,6 +482,66 @@ app.get('/api/sales_order/:id', requireAuth, async (req,res) => {
   } catch(error) {
     console.error('Legacy order detail failed:',error.message);
     res.status(500).json({status:"0",title:"Order",message:"Unable to load order",data:null,items:null});
+  } finally { client.release(); }
+});
+
+
+app.post('/api/payments/razorpay/create-order', requireAuth, async (req,res) => {
+  const keyId=process.env.RAZORPAY_KEY_ID, keySecret=process.env.RAZORPAY_KEY_SECRET;
+  if(!keyId||!keySecret) return res.status(503).json({status:"0",message:"Razorpay is not configured"});
+  const orderId=String((req.body||{}).order_id||"");
+  if(!orderId) return res.status(400).json({status:"0",message:"order_id is required"});
+  try {
+    const r=await db.query("SELECT id,order_no,payable_price,total,payment_status,payment_mode FROM orders WHERE id=$1 AND user_id=$2",[orderId,req.user.sub]);
+    if(!r.rowCount) return res.status(404).json({status:"0",message:"Order not found"});
+    const order=r.rows[0];
+    if(order.payment_status==='paid') return res.status(409).json({status:"0",message:"Order is already paid"});
+    const amountPaise=Math.round(Number(order.payable_price??order.total)*100);
+    if(!Number.isSafeInteger(amountPaise)||amountPaise<100) return res.status(400).json({status:"0",message:"Order amount is invalid"});
+    const prior=await db.query("SELECT provider_order_id,amount_paise,currency FROM payment_attempts WHERE order_id=$1 AND user_id=$2 AND status IN ('created','authorized') ORDER BY created_at DESC LIMIT 1",[orderId,req.user.sub]);
+    if(prior.rowCount) return res.json({status:"1",message:"Payment order already created",key_id:keyId,order_id:prior.rows[0].provider_order_id,amount:prior.rows[0].amount_paise,currency:prior.rows[0].currency});
+    const response=await fetch('https://api.razorpay.com/v1/orders',{
+      method:'POST',
+      headers:{'Authorization':'Basic '+Buffer.from(keyId+':'+keySecret).toString('base64'),'Content-Type':'application/json'},
+      body:JSON.stringify({amount:amountPaise,currency:'INR',receipt:String(order.order_no||order.id).slice(0,40),notes:{internal_order_id:order.id,user_id:req.user.sub}})
+    });
+    const gateway=await response.json();
+    if(!response.ok) {
+      console.error('Razorpay order creation rejected:',gateway.error?.code||response.status);
+      return res.status(502).json({status:"0",message:"Payment provider could not create an order"});
+    }
+    await db.query(
+      "INSERT INTO payment_attempts(order_id,user_id,provider,provider_order_id,amount_paise,currency,status) VALUES($1,$2,'razorpay',$3,$4,'INR','created')",
+      [order.id,req.user.sub,gateway.id,amountPaise]
+    );
+    res.status(201).json({status:"1",message:"Payment order created",key_id:keyId,order_id:gateway.id,amount:gateway.amount,currency:gateway.currency});
+  } catch(error) {
+    console.error('Razorpay order creation failed:',error.message);
+    res.status(500).json({status:"0",message:"Unable to create payment order"});
+  }
+});
+app.post('/api/payments/razorpay/verify', requireAuth, async (req,res) => {
+  const secret=process.env.RAZORPAY_KEY_SECRET;
+  if(!secret) return res.status(503).json({status:"0",message:"Razorpay is not configured"});
+  const {razorpay_order_id:orderId,razorpay_payment_id:paymentId,razorpay_signature:signature}=req.body||{};
+  if(!orderId||!paymentId||!signature) return res.status(400).json({status:"0",message:"Payment verification fields are required"});
+  const expected=require('crypto').createHmac('sha256',secret).update(orderId+'|'+paymentId).digest('hex');
+  const a=Buffer.from(String(signature)),b=Buffer.from(expected);
+  if(a.length!==b.length || !require('crypto').timingSafeEqual(a,b)) return res.status(400).json({status:"0",message:"Payment signature is invalid"});
+  const client=await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const attempt=await client.query("SELECT * FROM payment_attempts WHERE provider_order_id=$1 AND user_id=$2 FOR UPDATE",[orderId,req.user.sub]);
+    if(!attempt.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({status:"0",message:"Payment attempt not found"}); }
+    const row=attempt.rows[0];
+    await client.query("UPDATE payment_attempts SET provider_payment_id=$1,signature_verified=true,status='authorized',updated_at=now() WHERE id=$2",[paymentId,row.id]);
+    // Client signature proves checkout parameters, not capture. Webhook confirms paid.
+    await client.query('COMMIT');
+    res.json({status:"1",message:"Payment signature verified; awaiting gateway capture confirmation",payment_status:"pending"});
+  } catch(error) {
+    await client.query('ROLLBACK');
+    console.error('Razorpay signature verification failed:',error.message);
+    res.status(500).json({status:"0",message:"Unable to verify payment"});
   } finally { client.release(); }
 });
 
