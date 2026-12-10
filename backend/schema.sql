@@ -39,3 +39,24 @@ CREATE TABLE IF NOT EXISTS pincode_directory (
 );
 CREATE INDEX IF NOT EXISTS pincode_directory_active_idx ON pincode_directory(pincode) WHERE is_active=true AND is_deleted=false;
 ALTER TABLE addresses ADD COLUMN IF NOT EXISTS is_available BOOLEAN NOT NULL DEFAULT false;
+
+-- Legacy checkout/order fields. Payment remains pending until a gateway is verified.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_no TEXT UNIQUE;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_mode TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payable_price NUMERIC(12,2) NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS total_items INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS additional_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS prescription_required BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS mrp NUMERIC(12,2) NOT NULL DEFAULT 0;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS line_total NUMERIC(12,2) NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS order_prescriptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  prescription_id UUID REFERENCES prescriptions(id),
+  image_url TEXT NOT NULL,
+  source TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS order_prescriptions_order_idx ON order_prescriptions(order_id);
