@@ -251,6 +251,124 @@ app.post('/api/cart-manage', requireAuth, async (req, res) => {
 app.get('/api/cart',requireAuth,async(req,res)=>{const c=await db.query('INSERT INTO carts(user_id) VALUES($1) ON CONFLICT(user_id) DO UPDATE SET updated_at=now() RETURNING id',[req.user.sub]);const r=await db.query('SELECT ci.id,ci.quantity,p.id AS product_id,p.name,p.selling_price,p.image_url FROM cart_items ci JOIN products p ON p.id=ci.product_id WHERE ci.cart_id=$1',[c.rows[0].id]);res.json({items:r.rows});});
 app.post('/api/cart/items',requireAuth,async(req,res)=>{const {productId,quantity=1}=req.body;if(!Number.isInteger(quantity)||quantity<1)return res.status(400).json({error:'quantity must be a positive integer'});const c=await db.query('INSERT INTO carts(user_id) VALUES($1) ON CONFLICT(user_id) DO UPDATE SET updated_at=now() RETURNING id',[req.user.sub]);const r=await db.query('INSERT INTO cart_items(cart_id,product_id,quantity) VALUES($1,$2,$3) ON CONFLICT(cart_id,product_id) DO UPDATE SET quantity=cart_items.quantity+EXCLUDED.quantity RETURNING *',[c.rows[0].id,productId,quantity]);res.status(201).json(r.rows[0]);});
 app.delete('/api/cart/items/:id',requireAuth,async(req,res)=>{await db.query('DELETE FROM cart_items ci USING carts c WHERE ci.cart_id=c.id AND c.user_id=$1 AND ci.id=$2',[req.user.sub,req.params.id]);res.json({ok:true});});
+
+function parseLegacyJson(value, fallback) {
+  if (value === undefined || value === null || value === "") return fallback;
+  if (typeof value !== "string") return value;
+  try { return JSON.parse(value); } catch { throw new Error("Invalid JSON field in checkout request"); }
+}
+function legacyOrderItem(row) {
+  return {
+    id: row.product_id, product_id: row.product_id, slug: row.product_id,
+    name_of_the_drug: row.product_name, mrp_of_the_drug: String(row.mrp),
+    price_of_the_drug: String(row.unit_price), cart_item: row.quantity, qty: row.quantity,
+    total_price: String(row.line_total), totalPrice: String(row.line_total),
+    images: [], packaging_of_the_drug: "", prescription_required: row.prescription_required ? "Prescription is Required" : "No"
+  };
+}
+app.post('/api/sales_order', requireAuth, async (req,res) => {
+  const body=req.body||{};
+  const paymentMode=String(body.payment_mode||"").trim();
+  const paymentDetail=parseLegacyJson(body.payment_detail,{});
+  const paidId=String(body.is_paid||"") === "1" || Boolean(paymentDetail.razorpay_payment_id);
+  if(paidId) return res.status(503).json({status:"0",title:"Payment verification unavailable",message:"Payment verification is not configured. No order was placed; please do not retry a payment until gateway verification is enabled."});
+  const cod=/(^cod$|cash on delivery)/i.test(paymentMode);
+  if(!cod || process.env.MEDADOCK_COD_ENABLED !== "true")
+    return res.status(503).json({status:"0",title:"Checkout unavailable",message:"No payment method is currently enabled for verified checkout. No order was placed."});
+  const addressValue=parseLegacyJson(body.address,null);
+  const addressId=addressValue && (addressValue._id || addressValue.id);
+  const orderItems=parseLegacyJson(body.order_items,[]);
+  const prescriptionItems=parseLegacyJson(body.prescription_required,[]);
+  if(!addressId || !Array.isArray(orderItems) || !orderItems.length)
+    return res.status(400).json({status:"0",title:"Checkout",message:"A saved delivery address and at least one product are required."});
+  if(!Array.isArray(prescriptionItems))
+    return res.status(400).json({status:"0",title:"Checkout",message:"Invalid prescription information."});
+  const client=await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const address=await client.query(
+      'SELECT * FROM addresses WHERE id=$1 AND user_id=$2 AND is_deleted=false AND is_available=true FOR UPDATE',
+      [addressId,req.user.sub]
+    );
+    if(!address.rowCount) throw Object.assign(new Error("The selected address is not confirmed serviceable. Check its pincode before checkout."),{statusCode:409});
+    const normalized=new Map();
+    for(const item of orderItems) {
+      const productId=String(item.id||item.product_id||"");
+      const quantity=Number(item.selQty??item.cart_item??item.qty??0);
+      if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(productId) || !Number.isInteger(quantity) || quantity<1 || quantity>100)
+        throw Object.assign(new Error("One or more order items are invalid."),{statusCode:400});
+      normalized.set(productId,(normalized.get(productId)||0)+quantity);
+    }
+    const ids=[...normalized.keys()];
+    const found=await client.query(
+      'SELECT p.*,c.name AS category_name FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.id=ANY($1::uuid[]) AND p.active=true FOR UPDATE OF p',
+      [ids]
+    );
+    if(found.rows.length!==ids.length) throw Object.assign(new Error("One or more products are no longer available."),{statusCode:409});
+    const productsById=new Map(found.rows.map(p=>[p.id,p]));
+    let subtotal=0,totalQty=0,requiresPrescription=false;
+    const lines=[];
+    for(const [id,qty] of normalized) {
+      const p=productsById.get(id);
+      if(Number(p.stock)<qty) throw Object.assign(new Error("Insufficient stock for "+p.name),{statusCode:409});
+      const price=Number(p.selling_price),mrp=Number(p.mrp);
+      if(!Number.isFinite(price)||price<0||!Number.isFinite(mrp)||mrp<0)
+        throw Object.assign(new Error("Invalid catalogue price. Contact support."),{statusCode:409});
+      const lineTotal=Math.round(price*qty*100)/100;
+      subtotal+=lineTotal; totalQty+=qty;
+      if(p.prescription_required) requiresPrescription=true;
+      lines.push({product:p,quantity:qty,price,mrp,lineTotal});
+    }
+    if(requiresPrescription && prescriptionItems.length===0)
+      throw Object.assign(new Error("A prescription is required for one or more products."),{statusCode:400});
+    const validPrescriptionUrls=[];
+    for(const item of prescriptionItems) {
+      const url=String(item.img||"");
+      let parsed; try { parsed=new URL(url); } catch {}
+      if(!parsed || parsed.protocol!=="https:" || !parsed.hostname)
+        throw Object.assign(new Error("Prescription image must be a valid HTTPS URL."),{statusCode:400});
+      validPrescriptionUrls.push({url,source:String(item.from||"uploaded"),prescriptionId:item.prescription_id||null});
+    }
+    const orderNo="MDK-"+Date.now().toString(36).toUpperCase()+"-"+require('crypto').randomBytes(3).toString('hex').toUpperCase();
+    const order=await client.query(
+      `INSERT INTO orders(user_id,address_id,status,payment_status,total,order_no,payment_mode,payable_price,total_items,additional_note,prescription_required,metadata)
+       VALUES($1,$2,'placed','pending',$3,$4,$5,$3,$6,$7,$8,$9::jsonb) RETURNING *`,
+      [req.user.sub,addressId,subtotal,orderNo,paymentMode,totalQty,String(body.additional_note||"").slice(0,1000),requiresPrescription,
+       JSON.stringify({shipping_type:body.shipping_type||"",offer_code:body.offer_code||"",saving_total:body.saving_total||"",coupon_discount:body.coupon_discount||"",by_consultation:body.by_consultation||"No",is_prescription:requiresPrescription?"Yes":"No"})]
+    );
+    const savedLines=[];
+    for(const line of lines) {
+      await client.query('INSERT INTO order_items(order_id,product_id,product_name,quantity,unit_price,mrp,line_total) VALUES($1,$2,$3,$4,$5,$6,$7)',
+        [order.rows[0].id,line.product.id,line.product.name,line.quantity,line.price,line.mrp,line.lineTotal]);
+      await client.query('UPDATE products SET stock=stock-$1 WHERE id=$2',[line.quantity,line.product.id]);
+      savedLines.push({product_id:line.product.id,product_name:line.product.name,quantity:line.quantity,mrp:line.mrp,unit_price:line.price,line_total:line.lineTotal,prescription_required:line.product.prescription_required});
+    }
+    for(const item of validPrescriptionUrls) {
+      await client.query('INSERT INTO order_prescriptions(order_id,user_id,image_url,source) VALUES($1,$2,$3,$4)',
+        [order.rows[0].id,req.user.sub,item.url,item.source]);
+    }
+    await client.query('DELETE FROM cart_items ci USING carts c WHERE ci.cart_id=c.id AND c.user_id=$1',[req.user.sub]);
+    const addressRow=address.rows[0];
+    const legacyAddressObj=legacyAddress(addressRow);
+    const responseOrder={
+      id:order.rows[0].id,order_no:orderNo,user_id:req.user.sub,address:legacyAddressObj,
+      status:[{status:"Order pending",date:new Date().toISOString()}],current_status:"Order pending",
+      payment_mode:paymentMode,is_paid:"0",payment_detail:{},total_items:totalQty,total_amount:String(subtotal),
+      payable_price:String(subtotal),delivery_charge:"0",additional_note:order.rows[0].additional_note,
+      is_prescription:requiresPrescription?"Yes":"No",prescription_required:validPrescriptionUrls.map(x=>({img:x.url,from:x.source,images:"",prescription_id:x.prescriptionId})),
+      order_items:savedLines.map(x=>({id:x.product_id,product_id:x.product_id,name_of_the_drug:x.product_name,price_of_the_drug:String(x.unit_price),mrp_of_the_drug:String(x.mrp),cart_item:x.quantity,qty:x.quantity,totalPrice:String(x.line_total)})),
+      added_date:order.rows[0].created_at,created_at:order.rows[0].created_at,is_active:"1",is_delete:"0"
+    };
+    await client.query('COMMIT');
+    res.status(201).json({status:"1",title:"Order placed",message:"Your order has been placed with payment due on delivery.",data:responseOrder,items:responseOrder});
+  } catch(error) {
+    await client.query('ROLLBACK');
+    const status=error.statusCode||500;
+    if(status===500) console.error('Legacy order placement failed:',error.message);
+    res.status(status).json({status:"0",title:"Checkout",message:status===500?"Unable to place order. Please try again later.":error.message});
+  } finally { client.release(); }
+});
+
 app.get('/api/orders',requireAuth,async(req,res)=>{const r=await db.query('SELECT * FROM orders WHERE user_id=$1 ORDER BY created_at DESC',[req.user.sub]);res.json({items:r.rows});});
 app.post('/api/prescriptions',requireAuth,async(req,res)=>{const {fileUrl}=req.body;let validHttps=false;try{validHttps=new URL(fileUrl).protocol==='https:';}catch{}if(!validHttps)return res.status(400).json({error:'fileUrl must be an HTTPS URL'});const r=await db.query('INSERT INTO prescriptions(user_id,file_url) VALUES($1,$2) RETURNING *',[req.user.sub,fileUrl]);res.status(201).json(r.rows[0]);});
 app.use((err,_req,res,_next)=>{console.error(err);res.status(500).json({error:'Internal server error'});});
