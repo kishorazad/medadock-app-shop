@@ -621,3 +621,51 @@ After a successful `GET cart-manage`, the app:
 - Do not implement recommendations using arbitrary unrelated catalogue rows; return empty arrays until a real recommendation rule/data source exists.
 
 No production cart route has been modified yet. These are verified client requirements, not proof that the new API supports them.
+
+
+## Address response model: exact Gson keys verified
+
+Inspected `UserAddress.java` and `UserAddressListResponse.java` in the original JADX export.
+
+### Address list envelope
+
+`UserAddressListResponse` uses:
+- `status`
+- `title`
+- `message`
+- `total_count`
+- `items`: array of `UserAddress`
+
+### UserAddress JSON properties
+
+The original app's Gson model expects these keys:
+
+- `_id`
+- `user_id`
+- `bill_to`
+- `mobile_no`
+- `flat_building_no`
+- `street_name`
+- `country`
+- `state`
+- `city`
+- `city_area`
+- `districtname`
+- `pincode`
+- `address_type`
+- `other_name`
+- `added_date`
+- `is_active`
+- `is_available`
+- `is_default`
+- `is_delete`
+
+The default selection used by the adapter is a separate local Boolean property and is not a serialized address field. The server response must include the string-valued `is_default` field as expected by Gson.
+
+### Address serviceability behavior
+
+The original address selector checks `is_available == "1"` before allowing the address to be selected as the delivery location. The pincode check endpoint is `GET check-pincode/{pincode}`; its response model is `CheckPincodeResponse`. Do not set every address to available without a real pincode/serviceability source. Until that integration exists, return an unavailable/unknown serviceability state and prevent checkout from claiming delivery is supported.
+
+### New backend mapping still pending
+
+The starter `addresses` table has recipient, phone, address lines, city, state, pincode and default flag, but not all legacy fields (`country`, `city_area`, `districtname`, `address_type`, `other_name`, serviceability). Do not silently discard these fields in an Android compatibility adapter. Extend the new schema with appropriate nullable columns and migrations before implementing the legacy `address_user` endpoints.
