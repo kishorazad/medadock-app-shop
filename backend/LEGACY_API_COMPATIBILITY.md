@@ -144,3 +144,17 @@ areas.
 - Until a verified payment provider or deliberately enabled COD workflow exists,
   checkout returns a non-success response and does not create an order. Never
   interpret a client payment ID as proof of payment.
+
+
+## Order history and details
+
+- `GET /api/get-user-sales-order` returns the authenticated user's order list in
+  the Android envelope: `status`, `title`, `message`, `total_count`,
+  `data`, and `items`. It accepts optional `limit`, `page`, and
+  `by_status` query parameters.
+- `GET /api/sales_order/{id}` returns a single order using the Android
+  `MakeOrderResponse` envelope with `data` and `items`.
+- Both endpoints scope records to the authenticated user; another user's order
+  ID is not returned.
+- Payment state is read from the server's order record. Client-side status or
+  payment flags do not change the saved order.
