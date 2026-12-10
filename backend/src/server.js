@@ -34,7 +34,7 @@ function legacyAddressEnvelope(rows, message="Address list") {
 
 app.get('/api/check-pincode/:pincode', async (req,res) => {
   const pincode=String(req.params.pincode||"").trim();
-  if(!/^\\d{6}$/.test(pincode)) return res.status(400).json({status:"0",title:"Pincode",message:"Enter a valid 6-digit pincode",data:null});
+  if(!/^\d{6}$/.test(pincode)) return res.status(400).json({status:"0",title:"Pincode",message:"Enter a valid 6-digit pincode",data:null});
   try {
     const r=await db.query(
       `SELECT id,pincode,area,divisionname,regionnname,circlename,taluka,districtname,statename,
