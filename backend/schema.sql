@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS payment_attempts (
   currency CHAR(3) NOT NULL DEFAULT 'INR',
   status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created','authorized','captured','failed')),
   signature_verified BOOLEAN NOT NULL DEFAULT false,
+  stock_released BOOLEAN NOT NULL DEFAULT false,
   raw_webhook JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
