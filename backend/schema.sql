@@ -10,3 +10,10 @@ CREATE TABLE IF NOT EXISTS order_items (id UUID PRIMARY KEY DEFAULT gen_random_u
 CREATE TABLE IF NOT EXISTS prescriptions (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id), file_url TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'submitted', created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS products_name_idx ON products USING gin (to_tsvector('simple', name));
 CREATE INDEX IF NOT EXISTS orders_user_created_idx ON orders(user_id, created_at DESC);
+
+-- Legacy Android address fields; nullable until supplied by the address/pincode source.
+ALTER TABLE addresses ADD COLUMN IF NOT EXISTS country TEXT;
+ALTER TABLE addresses ADD COLUMN IF NOT EXISTS city_area TEXT;
+ALTER TABLE addresses ADD COLUMN IF NOT EXISTS districtname TEXT;
+ALTER TABLE addresses ADD COLUMN IF NOT EXISTS address_type TEXT;
+ALTER TABLE addresses ADD COLUMN IF NOT EXISTS other_name TEXT;
