@@ -324,8 +324,10 @@ app.post('/api/sales_order', requireAuth, async (req,res) => {
   const paidId=String(body.is_paid||"") === "1" || Boolean(paymentDetail.razorpay_payment_id);
   if(paidId) return res.status(503).json({status:"0",title:"Payment verification unavailable",message:"Payment verification is not configured. No order was placed; please do not retry a payment until gateway verification is enabled."});
   const cod=/(^cod$|cash on delivery)/i.test(paymentMode);
-  if(!cod || process.env.MEDADOCK_COD_ENABLED !== "true")
-    return res.status(503).json({status:"0",title:"Checkout unavailable",message:"No payment method is currently enabled for verified checkout. No order was placed."});
+  const razorpay=/razorpay/i.test(paymentMode);
+  const razorpayReady=Boolean(process.env.RAZORPAY_KEY_ID&&process.env.RAZORPAY_KEY_SECRET&&process.env.RAZORPAY_WEBHOOK_SECRET);
+  if((cod && process.env.MEDADOCK_COD_ENABLED !== "true") || (razorpay && !razorpayReady) || (!cod && !razorpay))
+    return res.status(503).json({status:"0",title:"Checkout unavailable",message:"This payment method is not configured for verified checkout. No order was placed."});
   const addressValue=parseLegacyJson(body.address,null);
   const addressId=addressValue && (addressValue._id || addressValue.id);
   const orderItems=parseLegacyJson(body.order_items,[]);
@@ -383,9 +385,9 @@ app.post('/api/sales_order', requireAuth, async (req,res) => {
     const orderNo="MDK-"+Date.now().toString(36).toUpperCase()+"-"+require('crypto').randomBytes(3).toString('hex').toUpperCase();
     const order=await client.query(
       `INSERT INTO orders(user_id,address_id,status,payment_status,total,order_no,payment_mode,payable_price,total_items,additional_note,prescription_required,metadata)
-       VALUES($1,$2,'placed','pending',$3,$4,$5,$3,$6,$7,$8,$9::jsonb) RETURNING *`,
+       VALUES($1,$2,$10,'pending',$3,$4,$5,$3,$6,$7,$8,$9::jsonb) RETURNING *`,
       [req.user.sub,addressId,subtotal,orderNo,paymentMode,totalQty,String(body.additional_note||"").slice(0,1000),requiresPrescription,
-       JSON.stringify({shipping_type:body.shipping_type||"",offer_code:body.offer_code||"",saving_total:body.saving_total||"",coupon_discount:body.coupon_discount||"",by_consultation:body.by_consultation||"No",is_prescription:requiresPrescription?"Yes":"No"})]
+       JSON.stringify({shipping_type:body.shipping_type||"",offer_code:body.offer_code||"",saving_total:body.saving_total||"",coupon_discount:body.coupon_discount||"",by_consultation:body.by_consultation||"No",is_prescription:requiresPrescription?"Yes":"No"}),razorpay?"payment_pending":"placed"]
     );
     const savedLines=[];
     for(const line of lines) {
@@ -411,7 +413,7 @@ app.post('/api/sales_order', requireAuth, async (req,res) => {
       added_date:order.rows[0].created_at,created_at:order.rows[0].created_at,is_active:"1",is_delete:"0"
     };
     await client.query('COMMIT');
-    res.status(201).json({status:"1",title:"Order placed",message:"Your order has been placed with payment due on delivery.",data:responseOrder,items:responseOrder});
+    res.status(201).json({status:"1",title:razorpay?"Payment pending":"Order placed",message:razorpay?"Order created. Complete payment using the secure payment-order endpoint.":"Your order has been placed with payment due on delivery.",data:responseOrder,items:responseOrder});
   } catch(error) {
     await client.query('ROLLBACK');
     const status=error.statusCode||500;
