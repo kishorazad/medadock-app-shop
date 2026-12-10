@@ -464,3 +464,69 @@ The response's `items` object must provide `frequently` and `similar` arrays for
 ### Data integrity caution
 
 The starter database currently has only ten illustrative sample products and no real images or validated pharmacy catalogue. The adapter must not manufacture medicine descriptions, safety warnings, manufacturer claims, prices, stock availability or prescription classifications. Missing clinical/product facts should remain unavailable until imported from an authoritative catalogue source and reviewed.
+
+
+## Verified address and checkout request payloads from original Android screens
+
+### Add/update address
+
+Inspected `AddUpdateAddressActivity.callAddUpdateAddressAPI()`. Both create and update send a JSON object to `POST address_user` or `PUT address_user` respectively.
+
+Exact JSON keys built by the screen:
+
+- `id`: included for update only.
+- `bill_to`: recipient name.
+- `mobile_no`: contact number.
+- `flat_building_no`: house/flat/building.
+- `street_name`: street.
+- `state`, `city`, `city_area`, `districtname`: values resolved from the entered pincode.
+- `pincode`.
+- `address_type`: `Home`, `Office`, or `other`.
+- `other_name`: included for the `other` address type.
+
+The screen wraps an address object in a local JSON array but passes the single JSON object to the Retrofit method. The backend should accept the object shape.
+
+### Place order
+
+Inspected `OrderPaymentSelectionActivity.callPlaceOrderAPI()`. It sends `POST sales_order` with these exact top-level keys:
+
+- `total_items`
+- `total_amount`
+- `payment_mode`
+- `offer_code`
+- `saving_total`
+- `payable_price`
+- `shipping_type`
+- `shipping_amount`
+- `coupon_discount`
+- `by_consultation`
+- `prescription_required`
+- `is_prescription`
+- `order_items`
+- `address`
+- `payment_detail`
+- `is_paid` (added when a payment ID is supplied)
+- `delivery_charge` (added when the saved delivery charge is valid)
+- `additional_note`
+- `status`
+
+Important nested values are serialized JSON strings, not JSON arrays/objects:
+- `order_items` is a JSON string containing an array of objects with `id`, `mrp_of_the_drug`, `price_of_the_drug`, `selQty`, `cart_item`, and `totalPrice`.
+- `prescription_required` is a JSON string containing an array of prescription objects with `img`, `from`, `images`, and `prescription_id`; when none are present it is the string `"[]"`.
+- `payment_detail` is a JSON string containing `razorpay_payment_id` and `status_code` when an online payment ID exists; otherwise the string `"{}"`.
+- `status` is a JSON string containing an array with the pending status and a timestamp.
+
+Other verified behavior:
+- `payment_mode` is the selected gateway's `gateway_name`.
+- `is_prescription` is `"Yes"` or `"No"`.
+- `by_consultation` is `"yes"` or `"No"` depending on the saved consultation selection.
+- `is_paid` is set to `"1"` only when the client supplies a payment ID.
+- The client calculates line totals from the product's current `price_of_the_drug` and quantity, but the server must independently re-price from trusted database records. Never trust client-supplied totals, discounts, payment status, or order status.
+
+### Cart request still requires a separate source trace
+
+The cart screen delegates initial cart loading to `Utility.getCartDetails(...)` and cart mutations through its adapter/callback path. This activity excerpt alone does not establish the exact `cart-manage` request body. Do not implement that route from guesswork; inspect the utility and adapter methods first.
+
+### Payment safety
+
+The payment-selection screen integrates Razorpay. A client callback or a submitted `razorpay_payment_id` is not sufficient proof of payment. The new backend must verify payment authenticity server-side using the provider's supported signature/webhook flow before marking an order paid or confirming fulfillment. No live payment provider credentials or verification setup are currently confirmed for the new service.
