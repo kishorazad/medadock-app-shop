@@ -80,3 +80,20 @@ The current working container has no `gradle` executable and no Android SDK plat
 5. Run test-mode Razorpay end-to-end before any production release.
 
 **Status:** inventory completed; exact dependency versions not recoverable from the supplied JADX export alone; no Android build or APK has been produced.
+
+
+## Additional exact runtime versions recovered from APK properties
+
+The exported APK resource tree contains these component metadata values. These are packaged component versions, not proof that every component was declared directly by the app module:
+
+- Firebase Auth 21.0.8
+- Firebase Messaging 20.2.0
+- Firebase Analytics 17.5.0
+- Firebase Crashlytics 17.3.0
+- Google Play Services Auth 20.1.0
+- Google Play Services Auth API Phone 18.0.1
+- Firebase Common 20.1.2; Firebase Components 17.0.1; Firebase Installations 16.3.4
+- Google Play Services Base 18.0.1; Tasks 18.0.1; Basement 18.1.0
+- Android Annotations API 3.2
+
+The separate Gradle candidate has been updated with the exact Firebase and Play Services runtime versions above. It also includes provisional ConstraintLayout/lifecycle entries clearly marked for validation; those are not APK-confirmed versions. Retrofit, OkHttp, Gson, Glide, and the remaining third-party UI artifact versions are still unresolved.
