@@ -54,7 +54,7 @@ public final class OrderPaymentSelectionActivity extends AppCompatActivity
     }
 
     @Override
-    public void onPaymentError(int errorCode, String response) {
+    public void onPaymentError(int errorCode, String response, PaymentData paymentData) {
         // Keep the existing failure UI; do not create a paid order.
     }
 }
@@ -86,7 +86,9 @@ uses the configured webhook secret and does not use the user's access token.
 ## Release gates
 
 - Add the actual Retrofit methods and response models.
-- Confirm the Razorpay SDK version supports `PaymentResultWithDataListener`.
+- The decompiled APK includes Razorpay Checkout SDK version 1.6.10 and its
+  `PaymentResultWithDataListener` interface. Its error callback has three
+  parameters: `onPaymentError(int, String, PaymentData)`.
 - Restore the original app's complete Gradle dependencies before attempting a build.
 - Test successful, failed, cancelled, duplicate webhook, amount mismatch, and
   late-capture cases with Razorpay test credentials.
@@ -95,3 +97,32 @@ uses the configured webhook secret and does not use the user's access token.
 Official references:
 - https://razorpay.com/docs/payments/payment-gateway/android-integration/standard/build-integration/
 - https://razorpay.com/docs/payments/payment-gateway/android-integration/standard/
+
+
+## Verified against the decompiled APK
+
+- Razorpay SDK embedded in the APK reports `VERSION_NAME = 1.6.10`.
+- The exported SDK contains `PaymentResultWithDataListener` and
+  `PaymentData.getOrderId()`, `getPaymentId()`, and `getSignature()`.
+- The exact listener signatures are:
+  - `onPaymentSuccess(String paymentId, PaymentData paymentData)`
+  - `onPaymentError(int errorCode, String response, PaymentData paymentData)`
+- The app's existing Retrofit interface uses `@POST` with `JsonObject` and
+  Bearer authentication is already added by its OkHttp interceptor. Add these
+  two methods to `ApiService`:
+
+```java
+@POST("payments/razorpay/create-order")
+Call<JsonObject> createRazorpayOrder(@Body JsonObject obj);
+
+@POST("payments/razorpay/verify")
+Call<JsonObject> verifyRazorpayPayment(@Body JsonObject obj);
+```
+
+- The existing `MakeOrderResponse` maps the `data` object to
+  `getOrderDataItems()`; use `getOrderDataItems().getId()` as the internal
+  order ID returned by `sales_order`.
+- The exported `app/build.gradle` has an empty dependencies block. SDK class
+  files visible in JADX do not restore the original Gradle dependency graph.
+  Reconstructing all dependencies and producing a clean Android build remains
+  a separate prerequisite; do not add guessed versions for every dependency.
