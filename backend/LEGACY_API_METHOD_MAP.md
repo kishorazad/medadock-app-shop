@@ -316,3 +316,27 @@ The Kotlin data class `HomeMainData` has six non-null constructor properties: `b
 - Actual source catalogue data and image URLs. The current ten-row seed catalogue is illustrative only and must not be presented as real Medadock inventory.
 
 No production API behavior has been inferred from these Retrofit signatures.
+
+
+## Verified product-category listing query parameters
+
+Inspected `ProductCategoriesListActivity.callSearchedItemsAPI()` and the original `Constants.java` declarations.
+
+The app sends `GET get-product` with these keys:
+
+- `limit`: fixed value `15`
+- `page`: current page number converted to a string
+- `category_id`: included when a valid category ID exists
+- `sub_category_id`: included when valid
+- `sub_category_first_id`: included when valid
+- `sub_category_second_id`: included when valid
+- `sort`: included when a valid sort selection exists
+- One additional dynamic key: the Activity's `key` value, with `id` as its value, when both are valid. The exact key depends on how the Activity was opened, so the adapter must accept the dynamic filter key rather than hard-code it.
+
+Verified literal values from `Constants.java`:
+
+- `category_id`, `sub_category_id`, `sub_category_first_id`, `sub_category_second_id`, `limit`, `page`, `sort`
+- Sort values include `high-price` and `low-price`; other sort choices must be confirmed from the UI code before implementing them.
+- The brand filter screen separately sends `brands_name`, `_id`, `limit`, and `page` to its brand-search request.
+
+These parameters are now confirmed from the calling Android screen. They should be preserved by the new compatibility route. The query values are strings in this client implementation.
