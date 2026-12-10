@@ -577,3 +577,47 @@ The Android utility stores the cart product list, total quantity, additional not
 - Return empty arrays for `cart_trending_products` and `cart_last_minute_buys` until genuine recommendation data exists.
 - Return a complete `items` cart object even when the cart is empty, with an empty `cart_items` array and zero totals.
 - The current starter backend's `/api/cart` and `/api/cart/items` routes do not implement this legacy contract. Do not point the original APK at them yet.
+
+
+## Cart adapter and quantity controls: further source verification
+
+Inspected `CartProductAdapter`, `CartActivity.addCartValue()`, and the `Utility.getCartDetails()` response handler.
+
+### Confirmed JSON response names (Gson annotations)
+
+- Cart container is top-level **`items`**, deserialized as a single `CartItems` object (not a list).
+- Cart product list is nested at `items.cart_items`.
+- Quantity and amount are nested at `items.total_items` and `items.total_amount`.
+- Delivery charge and note are nested at `items.delivery_charge` and `items.additional_note`.
+- Recommendation arrays are top-level `cart_trending_products` and `cart_last_minute_buys`.
+- Envelope also contains `status`, `title`, and `message`.
+
+This confirms the response shape already described above; the exact Gson annotation for the cart container is `items`.
+
+### Adapter quantity behavior
+
+- The cart adapter increments and decrements a product using its current `cart_items` quantity.
+- Decrementing a product from quantity 1 prompts the user to confirm removal rather than silently making the quantity zero.
+- Increment is blocked when the next quantity would exceed the product's `max_qty`.
+- The adapter delegates quantity changes to `CartActivity.addCartValue()`, which calls `Utility.updateCartItems(...)`; the utility updates the local cart snapshot and sends the full cart through `POST cart-manage`.
+- The adapter opens product details using the product `slug`.
+
+### Utility cart response handling
+
+After a successful `GET cart-manage`, the app:
+- stores `items.cart_items` in local preferences (or clears the saved list if empty);
+- stores `items.total_items`;
+- stores `items.additional_note` and `items.delivery_charge`;
+- for the cart screen, stores the two recommendation arrays under separate local preference keys;
+- updates the cart badge through the `CartUpdate` callback.
+
+### API implementation requirements
+
+- Keep the cart as one per authenticated user; never share carts between accounts.
+- Validate product ID, active status, stock and `max_qty` on every update.
+- Treat a confirmed removal as quantity zero / item removal in the server's normalized cart representation.
+- Recalculate line totals and cart totals from current database prices inside a transaction.
+- Return the exact nested legacy envelope described above.
+- Do not implement recommendations using arbitrary unrelated catalogue rows; return empty arrays until a real recommendation rule/data source exists.
+
+No production cart route has been modified yet. These are verified client requirements, not proof that the new API supports them.
