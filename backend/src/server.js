@@ -27,7 +27,12 @@ app.post('/api/payments/razorpay/webhook', express.raw({type:'application/json',
       if(attempt.rowCount) {
         const row=attempt.rows[0];
         if(event.event==='payment.captured' || event.event==='order.paid') {
-          if(row.status==='failed') {
+          const gatewayAmount=payment?.amount ?? event.payload?.order?.entity?.amount_paid;
+          const gatewayCurrency=payment?.currency ?? event.payload?.order?.entity?.currency;
+          if(Number(gatewayAmount)!==Number(row.amount_paise) || String(gatewayCurrency||'').toUpperCase()!==String(row.currency).trim().toUpperCase()) {
+            await client.query("UPDATE payment_attempts SET raw_webhook=$1::jsonb,updated_at=now() WHERE id=$2",[JSON.stringify(event),row.id]);
+            await client.query("UPDATE orders SET status='payment_review' WHERE id=$1 AND payment_status<>'paid'",[row.order_id]);
+          } else if(row.status==='failed') {
             // A late capture after stock was released needs manual reconciliation/refund.
             await client.query(
               "UPDATE payment_attempts SET raw_webhook=$1::jsonb,updated_at=now() WHERE id=$2",
