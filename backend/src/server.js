@@ -8,7 +8,7 @@ app.use(helmet());
 app.use(cors({ origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : false }));
 app.use(express.json({ limit: '2mb' }));
 app.use('/api', rateLimit({ windowMs: 15 * 60 * 1000, limit: 300 }));
-app.get('/api/health', async (_req,res) => { try { const r=await db.query("SELECT to_regclass('public.users') AS users, to_regclass('public.categories') AS categories, to_regclass('public.products') AS products, to_regclass('public.addresses') AS addresses, to_regclass('public.carts') AS carts, to_regclass('public.cart_items') AS cart_items, to_regclass('public.orders') AS orders, to_regclass('public.order_items') AS order_items, to_regclass('public.prescriptions') AS prescriptions"); const tables=Object.fromEntries(Object.entries(r.rows[0]).map(([k,v])=>[k,!!v])); const schemaReady=Object.values(tables).every(Boolean); res.status(schemaReady?200:503).json({ok:schemaReady,service:'medadock-api',database:'connected',schema:schemaReady?'ready':'incomplete',tables}); } catch { res.status(503).json({ok:false,database:'unavailable'}); } });
+app.get('/api/health', async (_req,res) => { try { const r=await db.query("SELECT to_regclass('public.users') AS users, to_regclass('public.categories') AS categories, to_regclass('public.products') AS products, to_regclass('public.addresses') AS addresses, to_regclass('public.carts') AS carts, to_regclass('public.cart_items') AS cart_items, to_regclass('public.orders') AS orders, to_regclass('public.order_items') AS order_items, to_regclass('public.prescriptions') AS prescriptions, to_regclass('public.pincode_directory') AS pincode_directory"); const tables=Object.fromEntries(Object.entries(r.rows[0]).map(([k,v])=>[k,!!v])); const schemaReady=Object.values(tables).every(Boolean); res.status(schemaReady?200:503).json({ok:schemaReady,service:'medadock-api',database:'connected',schema:schemaReady?'ready':'incomplete',tables}); } catch { res.status(503).json({ok:false,database:'unavailable'}); } });
 app.post('/api/auth/register', async (req,res) => { try { const {fullName,phone,email,password}=req.body; if(!fullName||!phone||!password||password.length<8) return res.status(400).json({error:'fullName, phone and password (8+ characters) are required'}); const hash=await bcrypt.hash(password,12); const r=await db.query('INSERT INTO users(full_name,phone,email,password_hash) VALUES($1,$2,$3,$4) RETURNING id,full_name,phone,email',[fullName,phone,email||null,hash]); res.status(201).json({user:r.rows[0]}); } catch(e) { res.status(e.code==='23505'?409:500).json({error:e.code==='23505'?'Phone or email already registered':'Registration failed'}); } });
 app.post('/api/auth/login', async (req,res) => { const {phone,password}=req.body; const r=await db.query('SELECT * FROM users WHERE phone=$1',[phone||'']); if(!r.rowCount||!(await bcrypt.compare(password||'',r.rows[0].password_hash))) return res.status(401).json({error:'Invalid credentials'}); const u=r.rows[0],token=jwt.sign({sub:u.id},process.env.JWT_SECRET,{expiresIn:'7d'}); res.json({token,user:{id:u.id,fullName:u.full_name,phone:u.phone,email:u.email}}); });
 app.get('/api/categories', async (_req,res)=>{const r=await db.query('SELECT * FROM categories WHERE active=true ORDER BY name');res.json({items:r.rows});});
@@ -25,12 +25,36 @@ function legacyAddress(row) {
     city_area: row.city_area || "", districtname: row.districtname || "",
     pincode: row.pincode, address_type: row.address_type || "Home",
     other_name: row.other_name || "", added_date: row.created_at || null,
-    is_active: "1", is_available: "0", is_default: row.is_default ? "1" : "0", is_delete: row.is_deleted ? "1" : "0"
+    is_active: "1", is_available: row.is_available ? "1" : "0", is_default: row.is_default ? "1" : "0", is_delete: row.is_deleted ? "1" : "0"
   };
 }
 function legacyAddressEnvelope(rows, message="Address list") {
   return {status:"1",title:"Address",message,total_count:rows.length,items:rows.map(legacyAddress)};
 }
+
+app.get('/api/check-pincode/:pincode', async (req,res) => {
+  const pincode=String(req.params.pincode||"").trim();
+  if(!/^\\d{6}$/.test(pincode)) return res.status(400).json({status:"0",title:"Pincode",message:"Enter a valid 6-digit pincode",data:null});
+  try {
+    const r=await db.query(
+      `SELECT id,pincode,area,divisionname,regionnname,circlename,taluka,districtname,statename,
+       is_active,is_deleted,created_at,updated_at
+       FROM pincode_directory WHERE pincode=$1 AND is_active=true AND is_deleted=false LIMIT 1`,
+      [pincode]
+    );
+    if(!r.rowCount) return res.status(404).json({status:"0",title:"Pincode",message:"Delivery availability for this pincode has not been confirmed",data:null});
+    const p=r.rows[0];
+    res.json({status:"1",title:"Pincode",message:"Pincode found",data:{
+      id:p.id,area:p.area,pincode:p.pincode,divisionname:p.divisionname,regionnname:p.regionnname,
+      circlename:p.circlename,taluka:p.taluka,districtname:p.districtname,statename:p.statename,
+      added_date:p.created_at,is_active:"1",is_delete:"0",updated_at:p.updated_at,created_at:p.created_at
+    }});
+  } catch(error) {
+    console.error('Pincode check failed:',error.message);
+    res.status(500).json({status:"0",title:"Pincode",message:"Unable to check pincode",data:null});
+  }
+});
+
 app.get('/api/address_user', requireAuth, async (req,res) => {
   try {
     const r=await db.query('SELECT * FROM addresses WHERE user_id=$1 AND is_deleted=false ORDER BY is_default DESC', [req.user.sub]);
