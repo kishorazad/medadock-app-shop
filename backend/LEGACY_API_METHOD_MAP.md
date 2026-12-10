@@ -441,3 +441,26 @@ The Kotlin accessors are `getItems()` for the JSON `data` field and `getSearchIt
 ### Correction to previous search-screen note
 
 The previous note's phrase `search_by_name.product` was inaccurate. The verified Gson annotations establish `items.product`. The response must use this exact key nesting for the original app's Gson parser.
+
+
+## Product detail screen fields read by the original Android UI
+
+Inspected `ProductDescriptionActivity` and its shared `SearchItems` model. The product-detail screen directly reads these fields from the main `data` product object:
+
+- Identity/display: `name_of_the_drug`, `slug`, `images`, `product_code`
+- Price/pack: `mrp_of_the_drug`, `price_of_the_drug`, `packaging_of_the_drug`, `other_packaging`
+- Availability/order constraints: `out_of_stock`, `max_qty`, `prescription_required`, `is_express`
+- Manufacturer/category/composition: `manufacture_data` (mapped to manufacturer list), `category`, `composition_of_the_drug`
+- Descriptive content: `introduction_of_the_drug`, `benefits_of_the_drug`, `quick_link`, `precaustion_warning`
+
+The activity uses the first entry of `images` for the primary product image, checks `out_of_stock == "1"` for unavailable products, and compares `prescription_required` with the literal `"Prescription is Required"` to show the prescription prompt. It reads manufacturer entries, other packaging variants, medicine composition and category information. It also renders multiple sections from `quick_link`, including uses, side effects, how the medicine works, storage, missed-dose guidance, habit formation, consumption guidance and drug interactions.
+
+The activity uses `mrp_of_the_drug` and `price_of_the_drug` for displayed pricing and `packaging_of_the_drug` for the pack label. Preserve these original string-valued JSON fields; do not substitute the new starter schema's numeric `mrp` and `selling_price` keys without a mapper.
+
+### Detail-screen related data
+
+The response's `items` object must provide `frequently` and `similar` arrays for the respective product rails. The main product's `other_packaging` list supplies the packaging/variant selector. These are separate from the top-level main product.
+
+### Data integrity caution
+
+The starter database currently has only ten illustrative sample products and no real images or validated pharmacy catalogue. The adapter must not manufacture medicine descriptions, safety warnings, manufacturer claims, prices, stock availability or prescription classifications. Missing clinical/product facts should remain unavailable until imported from an authoritative catalogue source and reviewed.
