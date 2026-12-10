@@ -33,10 +33,18 @@ app.post('/api/payments/razorpay/webhook', express.raw({type:'application/json',
           );
           await client.query("UPDATE orders SET payment_status='paid',status='confirmed' WHERE id=$1",[row.order_id]);
         } else if(event.event==='payment.failed') {
-          await client.query(
-            "UPDATE payment_attempts SET status='failed',provider_payment_id=COALESCE($1,provider_payment_id),raw_webhook=$2::jsonb,updated_at=now() WHERE id=$3 AND status<>'captured'",
+          const failed=await client.query(
+            "UPDATE payment_attempts SET status='failed',provider_payment_id=COALESCE($1,provider_payment_id),raw_webhook=$2::jsonb,updated_at=now() WHERE id=$3 AND status<>'captured' AND stock_released=false RETURNING order_id",
             [payment?.id||null,JSON.stringify(event),row.id]
           );
+          if(failed.rowCount) {
+            await client.query(
+              "UPDATE products p SET stock=p.stock+oi.quantity FROM order_items oi WHERE oi.order_id=$1 AND oi.product_id=p.id",
+              [failed.rows[0].order_id]
+            );
+            await client.query("UPDATE payment_attempts SET stock_released=true WHERE id=$1",[row.id]);
+            await client.query("UPDATE orders SET status='payment_failed' WHERE id=$1 AND payment_status<>'paid'",[failed.rows[0].order_id]);
+          }
         }
       }
       await client.query('COMMIT');
