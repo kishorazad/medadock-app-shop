@@ -158,3 +158,26 @@ areas.
   ID is not returned.
 - Payment state is read from the server's order record. Client-side status or
   payment flags do not change the saved order.
+
+
+## Razorpay server integration (not enabled yet)
+
+- `POST /api/payments/razorpay/create-order` creates a Razorpay order only for
+  an authenticated user's unpaid internal order whose `payment_mode` is
+  `razorpay`. It uses the server-side payable amount and stores the provider
+  order in `payment_attempts`.
+- `POST /api/payments/razorpay/verify` checks the Razorpay checkout HMAC
+  signature. A valid checkout signature is recorded as authorized, not captured;
+  it does not mark the internal order paid.
+- `POST /api/payments/razorpay/webhook` verifies the raw-body webhook signature.
+  Only a valid `payment.captured` or `order.paid` event marks the internal
+  order paid/confirmed. Failed events are recorded without overwriting captured
+  attempts.
+- Required Render environment variables: `RAZORPAY_KEY_ID`,
+  `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET`. Set these privately
+  in Render only after creating the Razorpay account and webhook. Never commit
+  their values.
+- The legacy `sales_order` route still does not create online Razorpay orders;
+  it refuses non-COD checkout. A dedicated unpaid/draft checkout flow and
+  payment-failure stock release are still required before enabling online
+  payments end-to-end.
