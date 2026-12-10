@@ -8,7 +8,7 @@ This inventory was generated from the JADX export of the supplied Medadock APK:
 - the decompiled AndroidManifest.xml
 - SDK class packages present in the export
 
-The APK's compiled DEX contains library code, but it does **not** preserve the original Gradle dependency declarations, Maven coordinates, exact versions, or dependency constraints. Package-to-artifact mappings below identify likely artifacts, not verified original versions. Do not treat them as a ready-to-build dependency file.
+The APK's compiled DEX contains library code, but it does not preserve the complete original Gradle dependency declarations or constraints. However, its APK archive does preserve some version metadata under META-INF. Those exact metadata values are recorded below; they are not proof that every listed AndroidX module was a direct dependency. Package-to-artifact mappings for third-party libraries without version metadata remain candidates, not verified declarations.
 
 ## Direct library families identified
 
@@ -56,11 +56,11 @@ The actual XML layouts and resource references must be used to decide which UI a
 
 The export contains Google Play Services and Firebase component/runtime packages, including Auth, Messaging, Analytics and Crashlytics. A Firebase BOM and the precise direct Firebase modules should be recovered from the original project configuration if possible. The Firebase project configuration file and app IDs must match the user's intended Firebase project; do not invent or replace them.
 
-## Why versions are not filled in
+## Versions recovered from APK metadata\n\nThe APK's `META-INF/com/android/build/gradle/app-metadata.properties` reports Android Gradle Plugin **7.1.2**. This is stronger evidence than the generated JADX export's root Gradle file, which currently says AGP 8.10.1 and should not be treated as the original build configuration. AGP 7.1.2 normally pairs with Gradle 7.2 and JDK 11; confirm against the original build if possible.\n\nThe APK's `META-INF/*.version` files report these library versions:\n\n- AndroidX Activity: activity 1.2.4; activity-ktx 1.2.3\n- AppCompat and appcompat-resources: 1.3.0\n- Core and core-ktx: 1.7.0\n- Fragment and fragment-ktx: 1.4.1\n- Lifecycle runtime, runtime-ktx, viewmodel, viewmodel-ktx, viewmodel-savedstate, livedata-core, livedata-core-ktx: 2.3.1; livedata: 2.1.0; lifecycle-service: 2.1.0\n- Navigation common/runtime/fragment/ui and their listed KTX variants: 2.4.1\n- RecyclerView: 1.2.0; ViewPager2: 1.0.0; ViewPager: 1.0.0\n- Room runtime: 2.2.5\n- Material Components: 1.5.0\n- Browser: 1.4.0; CardView: 1.0.0; ConstraintLayout family is present in DEX but no version file was found in this metadata listing\n- Work runtime and work-runtime-ktx: 2.7.1\n- Other recovered AndroidX versions include: arch core 2.1.0, coordinatorlayout 1.1.0, drawerlayout 1.1.1, exifinterface 1.0.0, localbroadcastmanager 1.0.0, media 1.0.0, slidingpanelayout 1.2.0, transition 1.4.1, window 1.0.0, and the other modules listed in the APK META-INF version files.\n- RxJava 2 metadata reports 2.1.0 in `META-INF/rxjava.properties`.\n- Razorpay SDK BuildConfig in the decompiled APK reports 1.6.10.\n\nThese are the versions packaged in this APK; where the APK has bundled multiple dependency variants or only a transitive runtime, do not blindly add every one as a direct Gradle dependency.\n\n## Why some versions are not filled in
 
 - JADX source and DEX class names do not reliably reveal Maven artifact versions.
 - Some libraries are bundled transitively; adding every visible package as a direct dependency can cause duplicate classes or version conflicts.
-- The existing Gradle export uses Android Gradle Plugin 8.10.1 but has an empty app dependency block.
+- The generated Gradle export currently uses Android Gradle Plugin 8.10.1, while APK metadata says the packaged app was built with AGP 7.1.2; its app dependency block is empty. Restore the original-compatible toolchain rather than trusting the generated root file.
 - The APK is compiled against SDK 32, min SDK 21, target SDK 32. This does not identify the Gradle wrapper, JDK, Kotlin plugin, or dependency versions.
 
 ## Build environment status
