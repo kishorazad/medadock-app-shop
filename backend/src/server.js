@@ -14,6 +14,68 @@ app.post('/api/auth/login', async (req,res) => { const {phone,password}=req.body
 app.get('/api/categories', async (_req,res)=>{const r=await db.query('SELECT * FROM categories WHERE active=true ORDER BY name');res.json({items:r.rows});});
 app.get('/api/products', async (req,res)=>{const q=(req.query.q||'').trim(),category=req.query.category||null;const r=await db.query("SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.active=true AND ($1='' OR p.name ILIKE '%'||$1||'%' OR COALESCE(p.brand,'') ILIKE '%'||$1||'%') AND ($2::uuid IS NULL OR p.category_id=$2) ORDER BY p.name LIMIT 100",[q,category]);res.json({items:r.rows});});
 app.get('/api/products/:id',async(req,res)=>{const r=await db.query('SELECT * FROM products WHERE id=$1 AND active=true',[req.params.id]);if(!r.rowCount)return res.status(404).json({error:'Product not found'});res.json(r.rows[0]);});
+
+// Legacy Android address compatibility. Availability remains false until a real
+// pincode/serviceability integration confirms delivery for the address.
+function legacyAddress(row) {
+  return {
+    _id: row.id, user_id: row.user_id, bill_to: row.recipient_name,
+    mobile_no: row.phone, flat_building_no: row.line1, street_name: row.line2 || "",
+    country: row.country || "", state: row.state, city: row.city,
+    city_area: row.city_area || "", districtname: row.districtname || "",
+    pincode: row.pincode, address_type: row.address_type || "Home",
+    other_name: row.other_name || "", added_date: row.created_at || null,
+    is_active: "1", is_available: "0", is_default: row.is_default ? "1" : "0", is_delete: "0"
+  };
+}
+function legacyAddressEnvelope(rows, message="Address list") {
+  return {status:"1",title:"Address",message,total_count:rows.length,items:rows.map(legacyAddress)};
+}
+app.get('/api/address_user', requireAuth, async (req,res) => {
+  try {
+    const r=await db.query('SELECT * FROM addresses WHERE user_id=$1 ORDER BY is_default DESC', [req.user.sub]);
+    res.json(legacyAddressEnvelope(r.rows));
+  } catch(error) {
+    console.error('Legacy address list failed:',error.message);
+    res.status(500).json({status:"0",title:"Address",message:"Unable to load addresses",items:[]});
+  }
+});
+app.post('/api/address_user', requireAuth, async (req,res) => {
+  const a=req.body||{};
+  const required=[a.bill_to,a.mobile_no,a.flat_building_no,a.state,a.city,a.pincode];
+  if(required.some(v=>!String(v||"").trim())) return res.status(400).json({status:"0",title:"Address",message:"Required address fields are missing"});
+  try {
+    const r=await db.query(
+      `INSERT INTO addresses(user_id,recipient_name,phone,line1,line2,city,state,pincode,is_default,country,city_area,districtname,address_type,other_name)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,false,$9,$10,$11,$12,$13) RETURNING *`,
+      [req.user.sub,a.bill_to,a.mobile_no,a.flat_building_no,a.street_name||null,a.city,a.state,a.pincode,a.country||null,a.city_area||null,a.districtname||null,a.address_type||"Home",a.other_name||null]
+    );
+    res.status(201).json({status:"1",title:"Address",message:"Address saved",items:[legacyAddress(r.rows[0])]});
+  } catch(error) {
+    console.error('Legacy address create failed:',error.message);
+    res.status(500).json({status:"0",title:"Address",message:"Unable to save address"});
+  }
+});
+app.put('/api/address_user', requireAuth, async (req,res) => {
+  const a=req.body||{};
+  if(!a.id) return res.status(400).json({status:"0",title:"Address",message:"Address id is required"});
+  const required=[a.bill_to,a.mobile_no,a.flat_building_no,a.state,a.city,a.pincode];
+  if(required.some(v=>!String(v||"").trim())) return res.status(400).json({status:"0",title:"Address",message:"Required address fields are missing"});
+  try {
+    const r=await db.query(
+      `UPDATE addresses SET recipient_name=$1,phone=$2,line1=$3,line2=$4,city=$5,state=$6,pincode=$7,
+       country=$8,city_area=$9,districtname=$10,address_type=$11,other_name=$12
+       WHERE id=$13 AND user_id=$14 RETURNING *`,
+      [a.bill_to,a.mobile_no,a.flat_building_no,a.street_name||null,a.city,a.state,a.pincode,a.country||null,a.city_area||null,a.districtname||null,a.address_type||"Home",a.other_name||null,a.id,req.user.sub]
+    );
+    if(!r.rowCount) return res.status(404).json({status:"0",title:"Address",message:"Address not found"});
+    res.json({status:"1",title:"Address",message:"Address updated",items:[legacyAddress(r.rows[0])]});
+  } catch(error) {
+    console.error('Legacy address update failed:',error.message);
+    res.status(500).json({status:"0",title:"Address",message:"Unable to update address"});
+  }
+});
+
 app.get('/api/addresses',requireAuth,async(req,res)=>{const r=await db.query('SELECT * FROM addresses WHERE user_id=$1 ORDER BY is_default DESC',[req.user.sub]);res.json({items:r.rows});});
 app.post('/api/addresses',requireAuth,async(req,res)=>{const a=req.body;const r=await db.query('INSERT INTO addresses(user_id,recipient_name,phone,line1,line2,city,state,pincode,is_default) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',[req.user.sub,a.recipientName,a.phone,a.line1,a.line2||null,a.city,a.state,a.pincode,!!a.isDefault]);res.status(201).json(r.rows[0]);});
 
