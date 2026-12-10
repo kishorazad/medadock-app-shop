@@ -369,6 +369,79 @@ app.post('/api/sales_order', requireAuth, async (req,res) => {
   } finally { client.release(); }
 });
 
+
+function legacyOrderStatus(row) {
+  return [{status:row.status==="placed"?"Order pending":row.status,date:row.created_at}];
+}
+async function fetchLegacyOrder(client, orderId, userId) {
+  const head=await client.query(
+    `SELECT o.*, a.id AS a_id,a.user_id AS a_user_id,a.recipient_name AS a_recipient_name,
+      a.phone AS a_phone,a.line1 AS a_line1,a.line2 AS a_line2,a.city AS a_city,a.state AS a_state,
+      a.pincode AS a_pincode,a.is_default AS a_is_default,a.country AS a_country,a.city_area AS a_city_area,
+      a.districtname AS a_districtname,a.address_type AS a_address_type,a.other_name AS a_other_name,
+      a.is_deleted AS a_is_deleted,a.is_available AS a_is_available
+     FROM orders o LEFT JOIN addresses a ON a.id=o.address_id
+     WHERE o.id=$1 AND o.user_id=$2`,[orderId,userId]
+  );
+  if(!head.rowCount) return null;
+  const row=head.rows[0];
+  const [items,rx]=await Promise.all([
+    client.query('SELECT * FROM order_items WHERE order_id=$1 ORDER BY id',[orderId]),
+    client.query('SELECT image_url,source,prescription_id FROM order_prescriptions WHERE order_id=$1 ORDER BY created_at',[orderId])
+  ]);
+  const address=row.a_id?legacyAddress({
+    id:row.a_id,user_id:row.a_user_id,recipient_name:row.a_recipient_name,phone:row.a_phone,
+    line1:row.a_line1,line2:row.a_line2,city:row.a_city,state:row.a_state,pincode:row.a_pincode,
+    is_default:row.a_is_default,country:row.a_country,city_area:row.a_city_area,districtname:row.a_districtname,
+    address_type:row.a_address_type,other_name:row.a_other_name,is_deleted:row.a_is_deleted,is_available:row.a_is_available
+  }):null;
+  return {
+    id:row.id,order_no:row.order_no||row.id,user_id:row.user_id,address,
+    status:legacyOrderStatus(row),current_status:row.status==="placed"?"Order pending":row.status,
+    payment_mode:row.payment_mode||"",payment_detail:{},is_paid:row.payment_status==="paid"?"1":"0",
+    total_items:row.total_items||items.rows.reduce((n,x)=>n+Number(x.quantity),0),
+    total_amount:String(row.total),payable_price:String(row.payable_price??row.total),
+    delivery_charge:"0",additional_note:row.additional_note||"",
+    is_prescription:row.prescription_required?"Yes":"No",
+    prescription_required:rx.rows.map(x=>({img:x.image_url,from:x.source||"uploaded",images:"",prescription_id:x.prescription_id||""})),
+    order_items:items.rows.map(legacyOrderItem),added_date:row.created_at,created_at:row.created_at,
+    is_active:"1",is_delete:"0"
+  };
+}
+app.get('/api/get-user-sales-order', requireAuth, async (req,res) => {
+  const limit=Math.min(100,Math.max(1,Number.parseInt(req.query.limit||"20",10)||20));
+  const page=Math.max(0,Number.parseInt(req.query.page||"0",10)||0);
+  const offset=page*limit, byStatus=String(req.query.by_status||"").trim();
+  const client=await db.pool.connect();
+  try {
+    const result=await client.query(
+      `SELECT o.id FROM orders o WHERE o.user_id=$1 AND ($2='' OR lower(o.status)=lower($2))
+       ORDER BY o.created_at DESC LIMIT $3 OFFSET $4`,[req.user.sub,byStatus,limit,offset]
+    );
+    const count=await client.query(
+      `SELECT COUNT(*)::int AS total FROM orders WHERE user_id=$1 AND ($2='' OR lower(status)=lower($2))`,
+      [req.user.sub,byStatus]
+    );
+    const list=[];
+    for(const item of result.rows) list.push(await fetchLegacyOrder(client,item.id,req.user.sub));
+    res.json({status:"1",title:"My Orders",message:"Order list",total_count:count.rows[0].total,data:null,items:list});
+  } catch(error) {
+    console.error('Legacy order list failed:',error.message);
+    res.status(500).json({status:"0",title:"My Orders",message:"Unable to load orders",items:[],total_count:0});
+  } finally { client.release(); }
+});
+app.get('/api/sales_order/:id', requireAuth, async (req,res) => {
+  const client=await db.pool.connect();
+  try {
+    const order=await fetchLegacyOrder(client,req.params.id,req.user.sub);
+    if(!order) return res.status(404).json({status:"0",title:"Order",message:"Order not found",data:null,items:null});
+    res.json({status:"1",title:"Order details",message:"Order details",data:order,items:order});
+  } catch(error) {
+    console.error('Legacy order detail failed:',error.message);
+    res.status(500).json({status:"0",title:"Order",message:"Unable to load order",data:null,items:null});
+  } finally { client.release(); }
+});
+
 app.get('/api/orders',requireAuth,async(req,res)=>{const r=await db.query('SELECT * FROM orders WHERE user_id=$1 ORDER BY created_at DESC',[req.user.sub]);res.json({items:r.rows});});
 app.post('/api/prescriptions',requireAuth,async(req,res)=>{const {fileUrl}=req.body;let validHttps=false;try{validHttps=new URL(fileUrl).protocol==='https:';}catch{}if(!validHttps)return res.status(400).json({error:'fileUrl must be an HTTPS URL'});const r=await db.query('INSERT INTO prescriptions(user_id,file_url) VALUES($1,$2) RETURNING *',[req.user.sub,fileUrl]);res.status(201).json(r.rows[0]);});
 app.use((err,_req,res,_next)=>{console.error(err);res.status(500).json({error:'Internal server error'});});
