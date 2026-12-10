@@ -16,6 +16,117 @@ app.get('/api/products', async (req,res)=>{const q=(req.query.q||'').trim(),cate
 app.get('/api/products/:id',async(req,res)=>{const r=await db.query('SELECT * FROM products WHERE id=$1 AND active=true',[req.params.id]);if(!r.rowCount)return res.status(404).json({error:'Product not found'});res.json(r.rows[0]);});
 app.get('/api/addresses',requireAuth,async(req,res)=>{const r=await db.query('SELECT * FROM addresses WHERE user_id=$1 ORDER BY is_default DESC',[req.user.sub]);res.json({items:r.rows});});
 app.post('/api/addresses',requireAuth,async(req,res)=>{const a=req.body;const r=await db.query('INSERT INTO addresses(user_id,recipient_name,phone,line1,line2,city,state,pincode,is_default) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',[req.user.sub,a.recipientName,a.phone,a.line1,a.line2||null,a.city,a.state,a.pincode,!!a.isDefault]);res.status(201).json(r.rows[0]);});
+
+// Legacy Android cart compatibility. This route accepts only catalogue UUIDs that
+// exist in this new database and recalculates every amount from server-side prices.
+function legacyProduct(row, quantity) {
+  return {
+    id: row.id,
+    product_id: row.id,
+    slug: row.id,
+    name_of_the_drug: row.name,
+    mrp_of_the_drug: String(row.mrp),
+    price_of_the_drug: String(row.selling_price),
+    packaging_of_the_drug: "",
+    images: row.image_url ? [row.image_url] : [],
+    cart_item: quantity,
+    qty: quantity,
+    max_qty: Math.max(1, Number(row.stock) || 1),
+    out_of_stock: Number(row.stock) > 0 ? "0" : "1",
+    prescription_required: row.prescription_required ? "Prescription is Required" : "No",
+    manufacture_data: row.brand ? [{ id: "", manufacture_name: row.brand, slug: "" }] : [],
+    category: row.category_name ? [{ id: row.category_id, name: row.category_name, slug: "" }] : [],
+    brands: [],
+    other_packaging: [],
+    quick_link: {},
+    precaustion_warning: {}
+  };
+}
+async function ensureLegacyCart(client, userId) {
+  const result = await client.query(
+    'INSERT INTO carts(user_id) VALUES($1) ON CONFLICT(user_id) DO UPDATE SET updated_at=now() RETURNING id',
+    [userId]
+  );
+  return result.rows[0].id;
+}
+app.get('/api/cart-manage', requireAuth, async (req, res) => {
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const cartId = await ensureLegacyCart(client, req.user.sub);
+    const result = await client.query(
+      `SELECT p.*, c.name AS category_name, ci.quantity
+       FROM cart_items ci JOIN products p ON p.id=ci.product_id
+       LEFT JOIN categories c ON c.id=p.category_id
+       WHERE ci.cart_id=$1 ORDER BY p.name`, [cartId]
+    );
+    const products = result.rows.map(row => legacyProduct(row, Number(row.quantity)));
+    const totalItems = result.rows.reduce((sum, row) => sum + Number(row.quantity), 0);
+    const totalAmount = result.rows.reduce((sum, row) => sum + Number(row.selling_price) * Number(row.quantity), 0);
+    await client.query('COMMIT');
+    res.json({
+      status: "1", title: "Cart", message: "Cart details",
+      items: { cart_items: products, total_items: totalItems, total_amount: totalAmount,
+        delivery_charge: "0", additional_note: "", id: cartId, user_id: req.user.sub },
+      cart_trending_products: [], cart_last_minute_buys: []
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Legacy cart read failed:', error.message);
+    res.status(500).json({status:"0",title:"Cart",message:"Unable to load cart"});
+  } finally { client.release(); }
+});
+app.post('/api/cart-manage', requireAuth, async (req, res) => {
+  const client = await db.pool.connect();
+  try {
+    const raw = req.body.cart_items;
+    const incoming = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(incoming)) return res.status(400).json({status:"0",message:"cart_items must be an array"});
+    const normalized = new Map();
+    for (const item of incoming) {
+      const id = String(item.id || item.product_id || "");
+      const quantity = Number(item.cart_item ?? item.cartItems ?? item.qty ?? 0);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+        return res.status(400).json({status:"0",message:"Cart contains an unsupported product identifier"});
+      if (!Number.isInteger(quantity) || quantity < 0 || quantity > 100)
+        return res.status(400).json({status:"0",message:"Invalid product quantity"});
+      if (quantity > 0) normalized.set(id, quantity);
+    }
+    await client.query('BEGIN');
+    const cartId = await ensureLegacyCart(client, req.user.sub);
+    const ids = [...normalized.keys()];
+    const products = ids.length ? await client.query(
+      'SELECT id, stock, active FROM products WHERE id = ANY($1::uuid[]) FOR UPDATE', [ids]
+    ) : { rows: [] };
+    if (products.rows.length !== ids.length || products.rows.some(p => !p.active || Number(p.stock) < normalized.get(p.id)))
+      throw Object.assign(new Error("One or more products are unavailable or exceed stock"), {statusCode:409});
+    await client.query('DELETE FROM cart_items WHERE cart_id=$1', [cartId]);
+    for (const [productId, quantity] of normalized)
+      await client.query('INSERT INTO cart_items(cart_id,product_id,quantity) VALUES($1,$2,$3)', [cartId,productId,quantity]);
+    const result = await client.query(
+      `SELECT p.*, c.name AS category_name, ci.quantity
+       FROM cart_items ci JOIN products p ON p.id=ci.product_id
+       LEFT JOIN categories c ON c.id=p.category_id
+       WHERE ci.cart_id=$1 ORDER BY p.name`, [cartId]
+    );
+    const productsOut = result.rows.map(row => legacyProduct(row, Number(row.quantity)));
+    const totalItems = result.rows.reduce((sum, row) => sum + Number(row.quantity), 0);
+    const totalAmount = result.rows.reduce((sum, row) => sum + Number(row.selling_price) * Number(row.quantity), 0);
+    await client.query('COMMIT');
+    res.json({
+      status:"1", title:"Cart", message:"Cart updated",
+      items:{cart_items:productsOut,total_items:totalItems,total_amount:totalAmount,
+        delivery_charge:"0",additional_note:"",id:cartId,user_id:req.user.sub},
+      cart_trending_products:[],cart_last_minute_buys:[]
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    const status = error.statusCode || (error instanceof SyntaxError ? 400 : 500);
+    if (status === 500) console.error('Legacy cart update failed:', error.message);
+    res.status(status).json({status:"0",title:"Cart",message:status===409?error.message:"Invalid cart request"});
+  } finally { client.release(); }
+});
+
 app.get('/api/cart',requireAuth,async(req,res)=>{const c=await db.query('INSERT INTO carts(user_id) VALUES($1) ON CONFLICT(user_id) DO UPDATE SET updated_at=now() RETURNING id',[req.user.sub]);const r=await db.query('SELECT ci.id,ci.quantity,p.id AS product_id,p.name,p.selling_price,p.image_url FROM cart_items ci JOIN products p ON p.id=ci.product_id WHERE ci.cart_id=$1',[c.rows[0].id]);res.json({items:r.rows});});
 app.post('/api/cart/items',requireAuth,async(req,res)=>{const {productId,quantity=1}=req.body;if(!Number.isInteger(quantity)||quantity<1)return res.status(400).json({error:'quantity must be a positive integer'});const c=await db.query('INSERT INTO carts(user_id) VALUES($1) ON CONFLICT(user_id) DO UPDATE SET updated_at=now() RETURNING id',[req.user.sub]);const r=await db.query('INSERT INTO cart_items(cart_id,product_id,quantity) VALUES($1,$2,$3) ON CONFLICT(cart_id,product_id) DO UPDATE SET quantity=cart_items.quantity+EXCLUDED.quantity RETURNING *',[c.rows[0].id,productId,quantity]);res.status(201).json(r.rows[0]);});
 app.delete('/api/cart/items/:id',requireAuth,async(req,res)=>{await db.query('DELETE FROM cart_items ci USING carts c WHERE ci.cart_id=c.id AND c.user_id=$1 AND ci.id=$2',[req.user.sub,req.params.id]);res.json({ok:true});});
