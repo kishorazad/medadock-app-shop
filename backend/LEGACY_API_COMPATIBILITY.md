@@ -121,3 +121,26 @@ exists, the endpoint returns status `0` and the saved address remains
 `is_available: "0"`. A postal lookup alone must not be treated as a delivery
 promise unless the imported dataset explicitly represents Medadock's serviceable
 areas.
+
+
+## Legacy checkout / order placement
+
+- `POST /api/sales_order` is authenticated and accepts the Android payload's
+  `address`, `order_items`, `payment_mode`, `payment_detail`, and
+  `prescription_required` fields. JSON-string fields are parsed server-side.
+- Product IDs must be UUIDs from this new catalogue. Prices, line totals, stock,
+  and payable total are recalculated from the database; client-supplied amounts,
+  coupon discounts, savings, shipping amounts, and payment flags are not trusted.
+- The selected address must belong to the signed-in user and have
+  `is_available=true`. A postal PIN alone is insufficient: an operator must
+  explicitly set `pincode_directory.is_serviceable=true` for the PIN.
+- Prescription-required catalogue items require at least one HTTPS prescription
+  image URL. Uploaded prescription media storage and clinical review are not
+  implemented by this endpoint; URLs must be supplied by a trusted upload flow.
+- The route refuses any client-asserted paid/Razorpay payment because the server
+  does not yet verify Razorpay signatures or webhooks. COD is also disabled by
+  default and requires the operator to set `MEDADOCK_COD_ENABLED=true` only
+  after COD operations are configured.
+- Until a verified payment provider or deliberately enabled COD workflow exists,
+  checkout returns a non-success response and does not create an order. Never
+  interpret a client payment ID as proof of payment.
