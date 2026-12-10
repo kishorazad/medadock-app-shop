@@ -27,7 +27,7 @@ app.post('/api/payments/razorpay/webhook', express.raw({type:'application/json',
       if(attempt.rowCount) {
         const row=attempt.rows[0];
         if(event.event==='payment.captured' || event.event==='order.paid') {
-          if(row.stock_released || row.status==='failed') {
+          if(row.status==='failed') {
             // A late capture after stock was released needs manual reconciliation/refund.
             await client.query(
               "UPDATE payment_attempts SET raw_webhook=$1::jsonb,updated_at=now() WHERE id=$2",
@@ -43,7 +43,7 @@ app.post('/api/payments/razorpay/webhook', express.raw({type:'application/json',
           }
         } else if(event.event==='payment.failed') {
           const failed=await client.query(
-            "UPDATE payment_attempts SET status='failed',provider_payment_id=COALESCE($1,provider_payment_id),raw_webhook=$2::jsonb,updated_at=now() WHERE id=$3 AND status<>'captured' AND stock_released=false RETURNING order_id",
+            "UPDATE payment_attempts SET status='failed',provider_payment_id=COALESCE($1,provider_payment_id),raw_webhook=$2::jsonb,updated_at=now() WHERE id=$3 AND status NOT IN ('captured','failed') RETURNING order_id",
             [payment?.id||null,JSON.stringify(event),row.id]
           );
           if(failed.rowCount) {
@@ -51,7 +51,6 @@ app.post('/api/payments/razorpay/webhook', express.raw({type:'application/json',
               "UPDATE products p SET stock=p.stock+oi.quantity FROM order_items oi WHERE oi.order_id=$1 AND oi.product_id=p.id",
               [failed.rows[0].order_id]
             );
-            await client.query("UPDATE payment_attempts SET stock_released=true WHERE id=$1",[row.id]);
             await client.query("UPDATE orders SET status='payment_failed' WHERE id=$1 AND payment_status<>'paid'",[failed.rows[0].order_id]);
           }
         }
