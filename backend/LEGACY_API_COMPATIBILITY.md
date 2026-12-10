@@ -181,3 +181,21 @@ areas.
   it refuses non-COD checkout. A dedicated unpaid/draft checkout flow and
   payment-failure stock release are still required before enabling online
   payments end-to-end.
+
+
+### Pending Razorpay checkout sequence
+
+When the Razorpay gateway variables are configured, the legacy `POST /api/sales_order`
+accepts an unpaid Razorpay order (it still rejects client claims that payment has
+already succeeded). It returns the internal order ID with status `payment_pending`.
+The Android client must then call `POST /api/payments/razorpay/create-order` with
+that internal `order_id`, open Razorpay Checkout using the returned public
+`key_id`, gateway `order_id`, `amount`, and `currency`, and send the three
+Razorpay callback fields to `POST /api/payments/razorpay/verify`.
+
+The order reserves stock while payment is pending. A verified failure webhook
+releases that stock once and changes the order to `payment_failed`; a later
+capture for that already-failed attempt is sent to `payment_review` and is not
+automatically marked paid. New payment attempts are blocked for that failed
+order. These safeguards still need integration testing with a Razorpay test
+account and controlled webhook events before production use.
