@@ -340,3 +340,56 @@ Verified literal values from `Constants.java`:
 - The brand filter screen separately sends `brands_name`, `_id`, `limit`, and `page` to its brand-search request.
 
 These parameters are now confirmed from the calling Android screen. They should be preserved by the new compatibility route. The query values are strings in this client implementation.
+
+
+## Verified search and product-detail screen contracts
+
+Inspected the original `SearchActivity`, `ProductCategoriesListActivity`, `ProductDescriptionActivity`, and `ProductOtcDescriptionActivity` source.
+
+### Search suggestions request
+
+`POST get-search-name` JSON body is exactly:
+
+```json
+{
+  "limit": "15",
+  "page": "0",
+  "search": "<text entered by the user>"
+}
+```
+
+The app reads:
+- top-level `status`, expecting string `"1"` for success;
+- nested `search_by_name.product`, an array of `SearchItems`;
+- top-level `message` when there are no matching products.
+
+If the product array is empty, the search screen displays its no-results state. It does not treat an arbitrary flat `items` array as the suggestion list.
+
+### Product category list
+
+The screen calls `GET get-product` with:
+- `limit="15"`
+- `page=<current page as string>`
+- optional `category_id`, `sub_category_id`, `sub_category_first_id`, `sub_category_second_id`
+- optional dynamic `<key>=<id>`
+- optional `sort`
+
+The response must have `status="1"`, a positive `total_count`, and the product list in the `items` field expected by the model's `getSearchItems()` accessor. The source uses `getItems()` for a non-null check and `getSearchItems()` to populate the screen; both accessors map to model fields in the decompiled class, so preserve both JSON aliases until the Gson annotations are checked.
+
+### Product detail by slug
+
+Both standard medicine details and OTC product details call:
+
+`GET getproductslug/{slug}`
+
+On `status="1"`, the app reads:
+- the main product from `data` through `SingleProductResponse.getSearchItems()`;
+- `items` through `getMoreDetails()`;
+- `items.similar` through `getSimilarItems()`;
+- `items.frequently` through `getFrequentlyItems()`.
+
+The detail screen hides the similar-products or frequently-bought section when its corresponding list is empty. A compatibility response therefore needs a single product object plus a `moreDetails` object with both lists; the actual Gson serialized keys are the model annotations and should be checked before writing the adapter.
+
+### Important distinction
+
+The search suggestion response uses `search_by_name.product`; the product listing response uses the `SearchItemResponse` product-list accessors; and product detail uses a single product plus related-product lists. These are three different response shapes and should not be collapsed into one generic `{items: rows}` response.
