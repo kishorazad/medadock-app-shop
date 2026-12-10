@@ -393,3 +393,51 @@ The detail screen hides the similar-products or frequently-bought section when i
 ### Important distinction
 
 The search suggestion response uses `search_by_name.product`; the product listing response uses the `SearchItemResponse` product-list accessors; and product detail uses a single product plus related-product lists. These are three different response shapes and should not be collapsed into one generic `{items: rows}` response.
+
+
+## Gson JSON keys confirmed directly from response model annotations
+
+This section supersedes any earlier prose that described these fields without checking the actual `@SerializedName` annotations.
+
+### Search suggestions envelope
+
+`SearchbyNameResponse` maps:
+- `message` → message
+- `items` → `SearchByName` object
+- `status` → status
+- `title` → title
+
+The nested `SearchByName` model maps `product` to an array of `SearchItems`. Therefore the exact response path is **`items.product`**, not `search_by_name.product`.
+
+### Product list envelope
+
+`SearchItemResponse` maps:
+- `data` → first array of `SearchItems`
+- `items` → second array of `SearchItems`
+- `total_count` → integer
+- `status`, `title`, `message` → strings
+
+The Kotlin accessors are `getItems()` for the JSON `data` field and `getSearchItems()` for JSON `items`. The category-list screen reads `getSearchItems()` to populate the product list. Keep both aliases populated consistently for compatibility.
+
+### Product detail envelope
+
+`SingleProductResponse` maps:
+- `data` → one `SearchItems` product
+- `items` → `ProductMoreDetails`
+- `status`, `title`, `message` → strings
+
+`ProductMoreDetails` maps:
+- `frequently` → array of `SearchItems`
+- `similar` → array of `SearchItems`
+
+### Category response envelope
+
+`MainCategoriesResponse` maps:
+- `items` → array of `MainCategoriesList`
+- `category-banner` → array of `HomeBanner`
+- `products-banners` → array of `HomeBanner`
+- `status`, `title`, `message` → strings
+
+### Correction to previous search-screen note
+
+The previous note's phrase `search_by_name.product` was inaccurate. The verified Gson annotations establish `items.product`. The response must use this exact key nesting for the original app's Gson parser.
