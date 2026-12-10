@@ -530,3 +530,50 @@ The cart screen delegates initial cart loading to `Utility.getCartDetails(...)` 
 ### Payment safety
 
 The payment-selection screen integrates Razorpay. A client callback or a submitted `razorpay_payment_id` is not sufficient proof of payment. The new backend must verify payment authenticity server-side using the provider's supported signature/webhook flow before marking an order paid or confirming fulfillment. No live payment provider credentials or verification setup are currently confirmed for the new service.
+
+
+## Verified cart API contract from Utility.kt and Gson models
+
+Inspected the original `Utility.callCartManageAPI()`, `Utility.getCartDetails()`, `CartItems`, and `CartResponse`.
+
+### Update cart request
+
+`POST cart-manage` sends exactly three JSON properties:
+
+- `cart_items`: a JSON-serialized string containing the complete current array of `SearchItems` cart products. An empty cart is sent as the string `"[]"`.
+- `total_items`: total quantity across all cart products, sent as a string.
+- `total_amount`: client-calculated sum of `price_of_the_drug × cartItems`, sent as a string.
+
+The app's local cart update logic identifies an existing product by matching either product `id` or `slug`; it updates the quantity or removes the item when quantity becomes zero. It then sends the entire cart snapshot, not an individual add/remove command.
+
+**Security:** the server must treat client `total_items`, `total_amount`, product prices and product fields as untrusted. Resolve product IDs against the server catalogue, validate quantities and stock, and calculate totals from trusted server-side prices. Do not accept client-supplied product descriptions or prices as authoritative.
+
+### Get cart response
+
+`GET cart-manage` returns the following Gson envelope:
+
+- `status`: string; success is `"1"`.
+- `title`: string.
+- `message`: string.
+- `items`: one `CartItems` object.
+- `cart_trending_products`: array of `SearchItems`.
+- `cart_last_minute_buys`: array of `SearchItems`.
+
+The nested `items` object (`CartItems`) maps:
+
+- `cart_items`: array of `SearchItems` (the current cart product list).
+- `total_items`: integer.
+- `total_amount`: number.
+- `delivery_charge`: string.
+- `additional_note`: string.
+- `id`, `user_id`, `added_date`, `is_active`, `is_delete`, `updated_at`, `created_at`, `updated_date`.
+
+The Android utility stores the cart product list, total quantity, additional note and delivery charge locally. The cart screen also consumes the two recommendation arrays.
+
+### Implementation implications
+
+- Preserve the legacy request's JSON-string encoding for `cart_items` in the compatibility endpoint.
+- Return the nested response under `items`, not a top-level `items: []` list.
+- Return empty arrays for `cart_trending_products` and `cart_last_minute_buys` until genuine recommendation data exists.
+- Return a complete `items` cart object even when the cart is empty, with an empty `cart_items` array and zero totals.
+- The current starter backend's `/api/cart` and `/api/cart/items` routes do not implement this legacy contract. Do not point the original APK at them yet.
