@@ -106,3 +106,18 @@ This file records the original Retrofit paths and HTTP methods. It is a compatib
 - Before implementing each legacy endpoint, inspect the corresponding decompiled response model and the screen's request-building code. Preserve field names and response nesting expected by Gson.
 - Keep the original APK's UI/resources unchanged. The intended Android change is limited to the API base URL/build configuration and any strictly necessary network integration.
 - Payment, OTP, prescription binary storage, serviceability and order placement must not be represented as working until real provider integrations and end-to-end tests exist.
+
+
+## Pincode lookup compatibility
+
+The original Android client calls `GET /api/check-pincode/{pincode}` and expects
+`status`, `title`, `message`, and a `data` object containing postal fields
+such as `area`, `pincode`, `districtname`, and `statename`.
+
+The new backend implements this response using `pincode_directory`. It does not
+invent postal records or delivery coverage: the table must be populated from a
+trusted, authorized postal/serviceability dataset. Until a matching active record
+exists, the endpoint returns status `0` and the saved address remains
+`is_available: "0"`. A postal lookup alone must not be treated as a delivery
+promise unless the imported dataset explicitly represents Medadock's serviceable
+areas.
