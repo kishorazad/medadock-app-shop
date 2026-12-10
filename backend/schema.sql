@@ -62,3 +62,21 @@ CREATE TABLE IF NOT EXISTS order_prescriptions (
 CREATE INDEX IF NOT EXISTS order_prescriptions_order_idx ON order_prescriptions(order_id);
 
 ALTER TABLE pincode_directory ADD COLUMN IF NOT EXISTS is_serviceable BOOLEAN NOT NULL DEFAULT false;
+
+-- Server-side gateway attempts; never trust client payment IDs as confirmation.
+CREATE TABLE IF NOT EXISTS payment_attempts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL DEFAULT 'razorpay',
+  provider_order_id TEXT UNIQUE,
+  provider_payment_id TEXT UNIQUE,
+  amount_paise BIGINT NOT NULL CHECK (amount_paise > 0),
+  currency CHAR(3) NOT NULL DEFAULT 'INR',
+  status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created','authorized','captured','failed')),
+  signature_verified BOOLEAN NOT NULL DEFAULT false,
+  raw_webhook JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS payment_attempts_order_idx ON payment_attempts(order_id,created_at DESC);
