@@ -19,3 +19,23 @@ ALTER TABLE addresses ADD COLUMN IF NOT EXISTS address_type TEXT;
 ALTER TABLE addresses ADD COLUMN IF NOT EXISTS other_name TEXT;
 
 ALTER TABLE addresses ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false;
+
+-- Postal directory used by the original Android check-pincode/{pincode} contract.
+-- No PIN codes are inserted automatically; populate only from an authoritative source.
+CREATE TABLE IF NOT EXISTS pincode_directory (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  pincode VARCHAR(6) NOT NULL UNIQUE,
+  area TEXT,
+  divisionname TEXT,
+  regionnname TEXT,
+  circlename TEXT,
+  taluka TEXT,
+  districtname TEXT,
+  statename TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  is_deleted BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS pincode_directory_active_idx ON pincode_directory(pincode) WHERE is_active=true AND is_deleted=false;
+ALTER TABLE addresses ADD COLUMN IF NOT EXISTS is_available BOOLEAN NOT NULL DEFAULT false;
