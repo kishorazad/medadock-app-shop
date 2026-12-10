@@ -70,7 +70,7 @@ app.post('/api/address_user', requireAuth, async (req,res) => {
   if(required.some(v=>!String(v||"").trim())) return res.status(400).json({status:"0",title:"Address",message:"Required address fields are missing"});
   try {
     const r=await db.query(
-      `INSERT INTO addresses(user_id,recipient_name,phone,line1,line2,city,state,pincode,is_default,country,city_area,districtname,address_type,other_name)
+      `INSERT INTO addresses(user_id,recipient_name,phone,line1,line2,city,state,pincode,is_default,country,city_area,districtname,address_type,other_name,is_available)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,false,$9,$10,$11,$12,$13,
        EXISTS(SELECT 1 FROM pincode_directory WHERE pincode=$8 AND is_active=true AND is_deleted=false)) RETURNING *`,
       [req.user.sub,a.bill_to,a.mobile_no,a.flat_building_no,a.street_name||null,a.city,a.state,a.pincode,a.country||null,a.city_area||null,a.districtname||null,a.address_type||"Home",a.other_name||null]
