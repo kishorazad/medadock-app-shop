@@ -60,3 +60,5 @@ CREATE TABLE IF NOT EXISTS order_prescriptions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS order_prescriptions_order_idx ON order_prescriptions(order_id);
+
+ALTER TABLE pincode_directory ADD COLUMN IF NOT EXISTS is_serviceable BOOLEAN NOT NULL DEFAULT false;
