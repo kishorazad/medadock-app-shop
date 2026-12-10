@@ -71,7 +71,8 @@ app.post('/api/address_user', requireAuth, async (req,res) => {
   try {
     const r=await db.query(
       `INSERT INTO addresses(user_id,recipient_name,phone,line1,line2,city,state,pincode,is_default,country,city_area,districtname,address_type,other_name)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,false,$9,$10,$11,$12,$13) RETURNING *`,
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,false,$9,$10,$11,$12,$13,
+       EXISTS(SELECT 1 FROM pincode_directory WHERE pincode=$8 AND is_active=true AND is_deleted=false)) RETURNING *`,
       [req.user.sub,a.bill_to,a.mobile_no,a.flat_building_no,a.street_name||null,a.city,a.state,a.pincode,a.country||null,a.city_area||null,a.districtname||null,a.address_type||"Home",a.other_name||null]
     );
     res.status(201).json({status:"1",title:"Address",message:"Address saved",items:[legacyAddress(r.rows[0])]});
@@ -88,7 +89,8 @@ app.put('/api/address_user', requireAuth, async (req,res) => {
   try {
     const r=await db.query(
       `UPDATE addresses SET recipient_name=$1,phone=$2,line1=$3,line2=$4,city=$5,state=$6,pincode=$7,
-       country=$8,city_area=$9,districtname=$10,address_type=$11,other_name=$12
+       country=$8,city_area=$9,districtname=$10,address_type=$11,other_name=$12,
+       is_available=EXISTS(SELECT 1 FROM pincode_directory WHERE pincode=$7 AND is_active=true AND is_deleted=false)
        WHERE id=$13 AND user_id=$14 RETURNING *`,
       [a.bill_to,a.mobile_no,a.flat_building_no,a.street_name||null,a.city,a.state,a.pincode,a.country||null,a.city_area||null,a.districtname||null,a.address_type||"Home",a.other_name||null,a.id,req.user.sub]
     );
